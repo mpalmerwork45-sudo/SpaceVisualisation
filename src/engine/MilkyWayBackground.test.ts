@@ -17,8 +17,8 @@ function harness(volume?: LocalDustVolume) {
     setRenderTarget: vi.fn(),
     render: vi.fn()
   };
-  const draw = (mode: 'linear' | 'realistic' | 'logarithmic' = 'linear') =>
-    sky.update(renderer as unknown as THREE.WebGLRenderer, camera, mode);
+  const draw = (mode: 'linear' | 'realistic' | 'logarithmic' = 'linear', elapsed = 0) =>
+    sky.update(renderer as unknown as THREE.WebGLRenderer, camera, mode, elapsed);
   return { sky, camera, renderer, size, target, draw };
 }
 
@@ -39,6 +39,45 @@ describe('procedural radiance pass', () => {
     expect(renderer.render).toHaveBeenCalledTimes(4);
     sky.dispose(); target.dispose(); dust.dispose();
   });
+  it('refines only a settled view, shows complete frames and abandons stale strips on motion', () => {
+    const { sky, camera, renderer, size, target, draw } = harness();
+    size.set(1279, 805);
+    const frame = () => draw('linear', 0.08);
+    const shown = () => (sky.mesh.material as THREE.ShaderMaterial).uniforms.uRadiance.value;
+    frame();
+    const preview = renderer.setRenderTarget.mock.calls[0][0] as THREE.WebGLRenderTarget;
+    expect(shown()).toBe(preview.texture);
+    frame(); frame();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    frame();
+    const fine = renderer.setRenderTarget.mock.calls[2][0] as THREE.WebGLRenderTarget;
+    expect(fine.scissorTest).toBe(true);
+    expect(fine.scissor.toArray()).toEqual([0, 0, 1279, 101]);
+    expect(shown()).toBe(preview.texture);
+    camera.lookAt(1, 0, 0);
+    frame(); frame(); frame();
+    for (let i = 0; i < 8; i++) {
+      expect(shown()).toBe(preview.texture);
+      frame();
+      expect(fine.scissor.y).toBe(i * 101);
+    }
+    expect(fine.scissor.y + fine.scissor.w).toBe(805);
+    expect(shown()).toBe(fine.texture);
+    frame(); frame();
+    expect(renderer.render).toHaveBeenCalledTimes(11);
+    sky.invalidate();
+    frame();
+    expect(shown()).toBe(preview.texture);
+    size.set(3840, 2160);
+    frame();
+    expect([fine.width, fine.height]).toEqual([1920, 1080]);
+    expect([preview.width, preview.height]).toEqual([960, 540]);
+    const disposed = vi.fn();
+    fine.addEventListener('dispose', disposed);
+    sky.dispose(); target.dispose();
+    expect(disposed).toHaveBeenCalledOnce();
+  });
+
   it('reintegrates an unchanged view after WebGL context restoration', () => {
     const { sky, renderer, target, draw } = harness();
     draw(); draw();

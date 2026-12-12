@@ -165,6 +165,10 @@ export class StarRenderer {
     positions.needsUpdate = colours.needsUpdate = diameters.needsUpdate = true;
   }
 
+  public setPixelRatio(ratio: number) {
+    this.points.material.uniforms.uPixelRatio.value = ratio;
+  }
+
   /** Catalogue markers are sized and picked in screen pixels at every zoom. */
   public pickStar(camera: THREE.PerspectiveCamera, pointer: THREE.Vector2, width: number, height: number) {
     if (!this.group.visible || !this.points.visible) return null;

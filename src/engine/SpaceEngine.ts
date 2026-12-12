@@ -154,7 +154,9 @@ export class SpaceEngine {
       powerPreference: "high-performance",
       logarithmicDepthBuffer: true
     });
-    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    // CSS keeps the hit surface covering the viewport even during rotation,
+    // before the next resize event can update the WebGL drawing buffer.
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight, false);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.25;
@@ -935,7 +937,12 @@ export class SpaceEngine {
     const height = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    const ratio = Math.min(window.devicePixelRatio, 2);
+    if (this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setPixelRatio(ratio);
+      this.starRenderer.setPixelRatio(ratio);
+    }
+    this.renderer.setSize(width, height, false);
   };
 
   private animate = () => {
@@ -969,7 +976,7 @@ export class SpaceEngine {
 
     this.milkyWay.mesh.position.copy(this.camera.position);
     if (this.starField.points.visible) this.starField.update(this.camera, this.viewMode);
-    this.milkyWay.update(this.renderer, this.camera, this.viewMode);
+    this.milkyWay.update(this.renderer, this.camera, this.viewMode, this.isDragging ? 0 : deltaSeconds);
 
     this.starRenderer.animate(this.camera);
     this.updateEyeAdaptation(deltaSeconds);

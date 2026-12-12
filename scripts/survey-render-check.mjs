@@ -211,7 +211,16 @@ export async function checkSurveySky(page, output) {
       check(Math.abs(planckColumnR-0.1965) < 0.03, 'WebGL matches the registered local-survey and Planck column comparison');
 
       pose(new THREE.Vector3(GALACTIC_CENTRE_KPC,32,0), new THREE.Vector3(0,-1,0), 62);
-      radiance(); renderer.render(scene, camera);
+      const preview = radiance();
+      for (let i = 0; i < 12; i++) sky.update(renderer, camera, 'linear', 0.08);
+      const full = sky.refined;
+      check(full.texture === sky.mesh.material.uniforms.uRadiance.value &&
+        full.width === width && full.height === height, 'a stationary view refines the diffuse sky to display resolution');
+      const hdr = new Uint16Array(4 * width * height);
+      renderer.readRenderTargetPixels(full, 0, 0, width, height, hdr);
+      const refined = stats({ w: width, h: height, values: hdr });
+      check(Math.abs(refined.mean/stats(preview).mean - 1) < 0.03, 'refinement preserves the exterior brightness across the joined strips');
+      renderer.render(scene, camera);
       panel(5, 'Milky Way from 32 kpc above the disc', renderer.domElement);
 
       // Equal intrinsic point colours isolate the actual foreground attenuation in the star vertex shader.

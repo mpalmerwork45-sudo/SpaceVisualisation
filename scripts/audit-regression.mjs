@@ -637,6 +637,9 @@ try {
   results.layout = [];
   for (const [width, height] of [[1920,1080], [1280,800], [768,800], [844,390], [390,844], [320,568]]) {
     await page.setViewportSize({width,height});
+    await page.waitForFunction(() => engine.camera.aspect === innerWidth / innerHeight &&
+      engine.renderer.domElement.width === Math.floor(innerWidth * engine.renderer.getPixelRatio()) &&
+      engine.renderer.domElement.height === Math.floor(innerHeight * engine.renderer.getPixelRatio()), null, {timeout: 5000});
     const dimensions = await page.evaluate(() => {
       click('btn-view-sol'); snap();
       const navigation = document.getElementById('navigation-options');
@@ -670,14 +673,13 @@ try {
       search('Earth'); snap();
       const modal = document.getElementById('detail-modal').getBoundingClientRect();
       check(modal.left >= 0 && modal.right <= innerWidth && modal.bottom <= innerHeight,'6: detail panel fits the viewport and scrolls vertically');
-      const reachable = selector => {
+      for (const selector of ['#btn-close-modal','#navigation-options > summary','#orientation-options > summary','#btn-orbit-date','#canvas-container canvas']) {
         const el = document.querySelector(selector), rect = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2));
-      };
-      check(reachable('#btn-close-modal') && reachable('#navigation-options > summary') &&
-        reachable('#orientation-options > summary') && reachable('#btn-orbit-date') &&
-        document.elementFromPoint(innerWidth/2, innerHeight/2) === engine.renderer.domElement,
-        `object details leave the target and controls reachable at ${innerWidth} × ${innerHeight}`);
+        const x = selector.endsWith('canvas') ? innerWidth/2 : rect.x + rect.width/2;
+        const y = selector.endsWith('canvas') ? innerHeight/2 : rect.y + rect.height/2;
+        const hit = document.elementFromPoint(x,y);
+        check(el.contains(hit), `object details leave ${selector} reachable at ${innerWidth} × ${innerHeight}`);
+      }
       click('btn-close-modal'); click('btn-view-sol'); snap();
       return {width:innerWidth,boxes,expandedHeight:openHeight};
     });
