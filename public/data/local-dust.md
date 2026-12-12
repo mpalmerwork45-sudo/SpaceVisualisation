@@ -95,8 +95,12 @@ Longitude increases fastest, starting at 0°, then latitude from south to
 north. The two ratios of opacity to Gaussian local means (σ of 0.21° and
 0.85°) contribute with exponents 0.7 and 0.45. The product is limited and
 renormalized by its 0.65° local mean. Decode each byte `b` to the
-dimensionless factor `2**((b - 128)/80)`. Larger footprints use mipmaps,
-and the factor tends to unity at the latitude boundary.
+dimensionless factor `2**((b - 128)/80)`. When magnified, the renderer
+interpolates log factors with a Catmull–Rom spline, clamped to the encoded
+range. This preserves sample centres and smooths the changes of slope
+between them. It blends into bilinear sampling as the pixel footprint
+approaches a map cell. Larger footprints use mipmaps and the factor tends
+to unity at the latitude boundary.
 
 These angular fluctuations modulate only the dust inside the local survey.
 The renderer looks them up at each dust sample's Galactic coordinates

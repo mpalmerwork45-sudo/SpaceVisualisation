@@ -150,15 +150,48 @@ export const LOCAL_DUST_GLSL = /* glsl */ `
     float longitude = dot(p.xz,p.xz) > 0.0 ? atan(-p.z,p.x) : 0.0;
     return vec2(longitude / 6.28318530718, latitude / 3.14159265359 + 0.5);
   }
+  // Magnified bilinear cells have visible creases along their boundaries.
+  // Catmull-Rom passes through each log-opacity sample with a continuous
+  // slope. Combine the two positive inner weights into one hardware lookup
+  // per axis, giving nine reads for a 4x4 footprint. The texture wraps at l=0.
+  float structureRow(vec3 x, float y, vec3 weights) {
+    return dot(weights, vec3(
+      textureLod(uDustStructure, vec2(x.x, y), 0.0).r,
+      textureLod(uDustStructure, vec2(x.y, y), 0.0).r,
+      textureLod(uDustStructure, vec2(x.z, y), 0.0).r
+    ));
+  }
+  float magnifiedStructure(vec2 uv, vec2 size) {
+    vec2 pixel = uv * size - 0.5;
+    vec2 t = fract(pixel);
+    vec2 w0 = -0.5 * t * (1.0-t) * (1.0-t);
+    vec2 w3 = -0.5 * t * t * (1.0-t);
+    vec2 inner = 1.0 - w0 - w3;
+    vec2 w2 = t * (0.5 + t * (2.0 - 1.5*t));
+    vec2 centre = floor(pixel) + 0.5;
+    vec2 a = (centre - 1.0) / size;
+    vec2 b = (centre + w2/inner) / size;
+    vec2 c = (centre + 2.0) / size;
+    vec3 x = vec3(a.x, b.x, c.x), wx = vec3(w0.x, inner.x, w3.x);
+    float value = w0.y * structureRow(x, a.y, wx)
+                + inner.y * structureRow(x, b.y, wx)
+                + w3.y * structureRow(x, c.y, wx);
+    return clamp(value, 0.0, 1.0);
+  }
+
   // Relative angular contrast in the full column, with no distance
   // information. Sample it at the heliocentric coordinates of the dust,
   // never at the observer's screen coordinates. Fade at the survey cut.
   float dustStructure(vec2 uv, float angularWidth) {
     float v = (uv.y - 0.5) * ${DUST_STRUCTURE.longitude / (2 * DUST_STRUCTURE.latitude)};
     if (!uStructureReady || abs(v) >= 0.5) return 1.0;
-    float footprint = angularWidth * float(textureSize(uDustStructure, 0).x) / 6.28318530718;
-    float lod = log2(max(1.0,footprint));
-    float code = textureLod(uDustStructure, vec2(uv.x, v + 0.5), lod).r;
+    vec2 size = vec2(textureSize(uDustStructure, 0));
+    vec2 coords = vec2(uv.x, v + 0.5);
+    float footprint = angularWidth * size.x / 6.28318530718;
+    float code = textureLod(uDustStructure, coords, log2(max(1.0,footprint))).r;
+    if (footprint < 1.0) {
+      code = mix(magnifiedStructure(coords, size), code, smoothstep(0.25, 1.0, footprint));
+    }
     float factor = exp2((code * 255.0 - 128.0) / 80.0);
     return mix(factor, 1.0, smoothstep(0.40, 0.5, abs(v)));
   }

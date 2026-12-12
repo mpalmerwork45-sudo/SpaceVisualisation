@@ -84,20 +84,25 @@ export async function checkSurveySky(page, output) {
     };
 
     // Use the same angular lookup, tapered radial integral and data texture as the sky shader.
+    const target = new THREE.WebGLRenderTarget(Math.ceil(width/2), Math.ceil(height/2),
+      { type: THREE.HalfFloatType, depthBuffer: false });
     const columnMaterial = new THREE.ShaderMaterial({
       uniforms: { ...e.localDust.uniforms, unproject: { value: new THREE.Matrix4() } },
       vertexShader: 'varying vec2 ndc; void main() { ndc=position.xy; gl_Position=vec4(ndc,0.,1.); }',
       fragmentShader: `varying vec2 ndc; uniform mat4 unproject;
         ${LOCAL_DUST_GLSL}
-        void main() { vec3 ray=normalize((unproject*vec4(ndc,1.,1.)).xyz);
-          gl_FragColor=vec4(solarDustColumn(dustUV(ray),dustFar),0.,0.,1.); }`
+        void main() {
+          vec3 ray = normalize((unproject*vec4(ndc,1.,1.)).xyz);
+          vec2 size = vec2(textureSize(uDustStructure,0));
+          vec2 uv = (gl_FragCoord.xy - vec2(${target.width/2},${target.height/2})) / size + vec2(0.0,0.5);
+          gl_FragColor = vec4(solarDustColumn(dustUV(ray),dustFar),
+            magnifiedStructure(uv,size), magnifiedStructure(uv + 0.5/size,size), 1.0);
+        }`
     });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), columnMaterial);
     quad.frustumCulled = false;
     const columns = new THREE.Scene();
     columns.add(quad);
-    const target = new THREE.WebGLRenderTarget(Math.ceil(width/2), Math.ceil(height/2),
-      { type: THREE.HalfFloatType, depthBuffer: false });
     try {
       renderer.setSize(width, height, false);
       renderer.toneMappingExposure = 1.25;
@@ -173,8 +178,22 @@ export async function checkSurveySky(page, output) {
       renderer.readRenderTargetPixels(target, 0, 0, w, h, values);
       const planckLog = [], surveyLog = [], lightLog = [];
       const originRay = new THREE.Vector3();
+      // Check the four-tap cubic weights independently in both axes across
+      // longitude zero. The green channel hits texel centres, blue hits corners.
+      const detail = e.localDust.uniforms.uDustStructure.value.image;
+      const sample = (x, y) => detail.data[(detail.height/2 + y - h/2)*detail.width +
+        (x - w/2 + detail.width) % detail.width]/255;
+      const weights = [-1/16,9/16,9/16,-1/16];
+      let centreError = 0, cornerError = 0;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
+          const pixel = 4*(y*w+x);
+          let corner = 0;
+          for (let dy=0; dy<4; dy++) for (let dx=0; dx<4; dx++) {
+            corner += weights[dx]*weights[dy]*sample(x+dx-1,y+dy-1);
+          }
+          centreError = Math.max(centreError, Math.abs(fromHalf(values[pixel+1])-sample(x,y)));
+          cornerError = Math.max(cornerError, Math.abs(fromHalf(values[pixel+2])-THREE.MathUtils.clamp(corner,0,1)));
           originRay.set(2*(x+0.5)/w-1, 2*(y+0.5)/h-1, 1).applyMatrix4(unproject).normalize();
           const l = (THREE.MathUtils.radToDeg(Math.atan2(-originRay.z, originRay.x)) + 360) % 360;
           const b = THREE.MathUtils.radToDeg(Math.asin(originRay.y));
@@ -187,6 +206,8 @@ export async function checkSurveySky(page, output) {
           lightLog.push(Math.log(Math.max(1e-8, fromHalf(sol.values[j+1]))));
         }
       }
+      check(centreError < .001, `magnification preserves Planck texel centres (max error ${centreError})`);
+      check(cornerError < .003, `cubic dust interpolation wraps across longitude zero (max error ${cornerError})`);
       function columnPanel(index, title, data) {
         const ranks = data.toSorted((a,b) => a-b);
         const lo = ranks[Math.floor(0.01*ranks.length)], hi = ranks[Math.floor(0.99*ranks.length)];
@@ -295,7 +316,7 @@ export async function checkSurveySky(page, output) {
       check(core.g<adjacent.g && core.bp/core.rp<adjacent.bp/adjacent.rp &&
         core.modelGreen<adjacent.modelGreen && core.modelBlueRed<adjacent.modelBlueRed,
         'Gaia and the optical model both show a dimmer, redder Coalsack core than the adjacent field');
-      return { fine, survey, planckColumnR, planckLightR, gaiaBrightnessR, gaiaColourR, fields: measured, coalsackGreen,
+      return { fine, survey, centreError, cornerError, planckColumnR, planckLightR, gaiaBrightnessR, gaiaColourR, fields: measured, coalsackGreen,
         coalsackStarGreen: { foreground, behind, behindSurvey }, discStarGreen: { edge, nucleus, highEdge, highDistant }, image: sheet.toDataURL('image/png').split(',')[1] };
     } finally {
       renderer.setRenderTarget(null);
