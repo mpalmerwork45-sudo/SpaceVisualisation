@@ -137,6 +137,46 @@ function checkLevel(engine: SpaceEngine) {
   expect(engine.targetCameraRoll).toBe(0);
 }
 
+describe('camera travel', () => {
+  function fly(fps: number, seconds: number) {
+    const engine = cameraHarness();
+    engine.cameraTarget.set(2_500_000, 2_000, 500_000);
+    engine.cameraRadius = 200_000;
+    engine.cameraTheta = 2 * Math.PI - 0.05;
+    engine.cameraFov = 0.05;
+    engine.setPresetViewpoint('sol_center');
+    engine.targetCameraTheta = 0.05;
+    for (let i = 0; i < fps * seconds; i++) {
+      const distance = engine.cameraTarget.length();
+      const radius = engine.cameraRadius;
+      engine['advanceCamera'](1/fps);
+      expect(engine.cameraTarget.length()).toBeLessThanOrEqual(distance);
+      expect(engine.cameraRadius).toBeLessThanOrEqual(radius);
+      expect(engine.cameraRadius).toBeGreaterThanOrEqual(engine.targetCameraRadius);
+      expect(Math.cos(engine.cameraTheta)).toBeGreaterThan(0.99);
+    }
+    return engine;
+  }
+
+  it('travels the same distance across scales and takes the short turn at any frame rate', () => {
+    const slow = fly(4, 0.25), fast = fly(120, 0.25);
+    expect(slow.cameraRadius).toBeCloseTo(fast.cameraRadius, 11);
+    expect(slow.cameraTarget.distanceTo(fast.cameraTarget)).toBeLessThan(1e-10);
+    expect(slow.cameraFov).toBeCloseTo(fast.cameraFov, 11);
+    expect(slow.cameraTheta).toBeCloseTo(fast.cameraTheta, 11);
+  });
+
+  it.each([5, 60, 144])('finishes a trip to Sol exactly within 2.5 seconds at %i fps', fps => {
+    const engine = fly(fps, 2.5);
+    expect(engine.cameraTarget.equals(engine.targetCameraTarget)).toBe(true);
+    expect(engine.cameraRadius).toBe(engine.targetCameraRadius);
+    expect(engine.cameraTheta).toBe(engine.targetCameraTheta);
+    expect(engine.cameraPhi).toBe(engine.targetCameraPhi);
+    expect(engine.cameraRoll).toBe(engine.targetCameraRoll);
+    expect(engine.cameraFov).toBe(engine.targetCameraFov);
+  });
+});
+
 describe('altitude and azimuth navigation', () => {
   it.each(['galactic', 'ecliptic'] as const)('keeps the %s horizon level around a focus and at both poles', frame => {
     const engine = cameraHarness();

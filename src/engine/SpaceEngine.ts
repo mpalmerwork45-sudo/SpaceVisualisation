@@ -945,6 +945,45 @@ export class SpaceEngine {
     this.renderer.setSize(width, height, false);
   };
 
+  /** Damp the remaining travel relative to the destination's scale. An
+   * approach from Mpc to AU must cover each order of magnitude promptly,
+   * without letting the camera overshoot the object or drift indefinitely. */
+  private advanceCamera(seconds: number) {
+    if (!(seconds > 0)) return;
+    const remaining = Math.exp(-8 * seconds);
+    const radius = this.targetCameraRadius;
+    const gap = Math.max(Math.abs(this.cameraRadius - radius), this.cameraTarget.distanceTo(this.targetCameraTarget));
+    if (gap > 0) {
+      const relative = gap / radius;
+      const next = Math.expm1(Math.log1p(relative) * remaining);
+      if (next < 1e-6) {
+        this.cameraRadius = radius;
+        this.cameraTarget.copy(this.targetCameraTarget);
+      } else {
+        // Keep the same interpolation fraction for position and orbit radius.
+        // Compute from the destination to retain precision on very long
+        // flights when only a tiny fraction remains.
+        const fraction = next / relative;
+        this.cameraTarget.sub(this.targetCameraTarget).multiplyScalar(fraction).add(this.targetCameraTarget);
+        this.cameraRadius = radius + (this.cameraRadius - radius) * fraction;
+      }
+    }
+    // Scale the settling tolerance with the angular zoom. Snap to exact
+    // target values once subpixel errors can no longer affect the view.
+    const tolerance = THREE.MathUtils.degToRad(this.targetCameraFov) * 1e-5;
+    const dampAngle = (current: number, target: number) => {
+      const diff = current - target;
+      const shortest = Math.atan2(Math.sin(diff), Math.cos(diff)) * remaining;
+      return Math.abs(shortest) < tolerance ? target : target + shortest;
+    };
+    this.cameraTheta = dampAngle(this.cameraTheta, this.targetCameraTheta);
+    this.cameraRoll = dampAngle(this.cameraRoll, this.targetCameraRoll);
+    const phiError = (this.cameraPhi - this.targetCameraPhi) * remaining;
+    this.cameraPhi = this.targetCameraPhi + (Math.abs(phiError) < tolerance ? 0 : phiError);
+    const fovError = Math.log(this.cameraFov / this.targetCameraFov) * remaining;
+    this.cameraFov = this.targetCameraFov * (Math.abs(fovError) < 1e-5 ? 1 : Math.exp(fovError));
+  }
+
   private animate = () => {
     if (this.disposed) return;
     this.animationFrameId = requestAnimationFrame(this.animate);
@@ -954,24 +993,7 @@ export class SpaceEngine {
     const elapsedTime = this.clock.elapsedTime;
     this.advanceSimulation(deltaSeconds);
 
-    // Smooth Camera Transition Interpolation (Glide Ease-Out)
-    if (!this.isDragging) {
-      const lerpSpeed = 0.08;
-
-      this.cameraTarget.lerp(this.targetCameraTarget, lerpSpeed);
-      this.cameraRadius = THREE.MathUtils.lerp(this.cameraRadius, this.targetCameraRadius, lerpSpeed);
-
-      // Shortest angle lerp for theta angle
-      let deltaTheta = (this.targetCameraTheta - this.cameraTheta) % (Math.PI * 2);
-      if (deltaTheta > Math.PI) deltaTheta -= Math.PI * 2;
-      if (deltaTheta < -Math.PI) deltaTheta += Math.PI * 2;
-      this.cameraTheta += deltaTheta * lerpSpeed;
-
-      this.cameraPhi = THREE.MathUtils.lerp(this.cameraPhi, this.targetCameraPhi, lerpSpeed);
-      this.cameraRoll = THREE.MathUtils.lerp(this.cameraRoll, this.targetCameraRoll, lerpSpeed);
-      this.cameraFov = THREE.MathUtils.lerp(this.cameraFov, this.targetCameraFov, lerpSpeed);
-    }
-
+    if (!this.isDragging) this.advanceCamera(deltaSeconds);
     this.updateCameraPosition();
 
     this.milkyWay.mesh.position.copy(this.camera.position);
