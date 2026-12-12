@@ -36,9 +36,10 @@ export type CameraPreset =
   | 'realistic_sky';
 
 export type GalacticView = 'milky_way' | 'coalsack' | 'cygnus_rift';
+export type NavigationMode = PlaneAlignment | 'free';
 
-const MIN_CAMERA_PHI = 0.0001;
-const MAX_CAMERA_PHI = Math.PI - MIN_CAMERA_PHI;
+type OrbitAngles = { theta: number; phi: number };
+const HALF_PI = Math.PI / 2;
 const MIN_CAMERA_RADIUS = 0.0000000001;
 const MAX_CAMERA_RADIUS = 2500000;
 const SOL_CAMERA_RADIUS = 0.0003; // ~19 AU: close view of the planetary system.
@@ -78,7 +79,9 @@ export class SpaceEngine {
   public starField: StarFieldBackground;
 
   public viewMode: ViewMode = 'linear';
-  public planeAlignment: PlaneAlignment = 'ecliptic';
+  public planeAlignment: PlaneAlignment = 'galactic';
+  private freeLook = false;
+  public get navigationMode(): NavigationMode { return this.freeLook ? 'free' : this.planeAlignment; }
   public observationMode: 'darkAdaptedEye' | 'enhancedOptical' = 'darkAdaptedEye';
   private eyeGain = 1;
   public spectralFilter = 'ALL';
@@ -104,12 +107,13 @@ export class SpaceEngine {
   public targetCameraRoll: number = 0;
   public cameraFov: number = 55;
   public targetCameraFov: number = 55;
-  private skyLookDirection: THREE.Vector3 | null = null;
+  // Turning in place changes the sightline independently of the orbit. Keeping
+  // both angles also retains the chosen meridian when looking straight up.
+  private lookAngles: OrbitAngles | null = null;
+  public get lookingAway() { return !!this.lookAngles; }
   private catalogueFocus: { type: SelectedObjectType; id: string } | null = null;
 
   private isDragging: boolean = false;
-  private previousMousePosition = { x: 0, y: 0 };
-  private pointerStart = { x: 0, y: 0 };
   private suppressClick = false;
   private pointers = new Map<number, THREE.Vector2>();
 
@@ -167,10 +171,12 @@ export class SpaceEngine {
 
     // 5. Astronomical Milky Way Sky Dome
     this.milkyWay = new MilkyWayBackground(this.localDust);
+    this.milkyWay.setPlaneAlignment(this.planeAlignment);
     this.scene.add(this.milkyWay.mesh);
 
     // 6. Procedural background stars
     this.starField = new StarFieldBackground(undefined, this.localDust);
+    this.starField.setPlaneAlignment(this.planeAlignment);
     this.scene.add(this.starField.points);
     void this.localDust.load();
 
@@ -209,43 +215,78 @@ export class SpaceEngine {
     this.animate();
   }
 
-  // --- SINGLE AXIS TILT & ROTATION CONTROLS (SMOOTH) ---
+  public setNavigationMode(mode: NavigationMode) {
+    if (mode === this.navigationMode) return;
+    if (mode !== 'free') return this.setPlaneAlignment(mode);
+    this.freeLook = true;
+    this.onStateChange?.();
+  }
+
   public adjustPitch(deltaDegrees: number) {
-    if (this.skyLookDirection) {
-      const right = new THREE.Vector3(1,0,0).applyQuaternion(this.camera.quaternion);
-      this.skyLookDirection.applyAxisAngle(right, THREE.MathUtils.degToRad(deltaDegrees));
-      return;
-    }
-    // Phi describes camera position, while the view points inward. Increasing
-    // phi therefore raises the actual line-of-sight elevation.
-    this.targetCameraPhi = THREE.MathUtils.clamp(
-      this.targetCameraPhi + deltaDegrees * (Math.PI / 180),
-      MIN_CAMERA_PHI,
-      MAX_CAMERA_PHI
-    );
+    this.rotateView(0, THREE.MathUtils.degToRad(deltaDegrees));
   }
 
   public adjustYaw(deltaDegrees: number) {
-    if (this.skyLookDirection) {
-      this.skyLookDirection.applyAxisAngle(this.camera.up, -THREE.MathUtils.degToRad(deltaDegrees));
-      return;
+    this.rotateView(THREE.MathUtils.degToRad(deltaDegrees), 0);
+  }
+
+  /** Positive yaw looks right and positive pitch looks up. Angles in radians. */
+  private rotateView(yaw: number, pitch: number, immediate = false) {
+    if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
+    const notify = this.activePreset !== null || (this.freeLook && !this.lookingAway);
+    this.activePreset = null;
+    if (this.freeLook) {
+      // Local axes in Free mode can pass through either pole. Compose the
+      // rotation first, then express it in the current frame for the readout.
+      const rotation = this.camera.quaternion.clone()
+        .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, -yaw, 0, 'YXZ')));
+      const angles = new THREE.Euler().setFromQuaternion(rotation, 'YXZ');
+      if (!this.lookingAway) this.holdObserver();
+      this.lookAngles = { theta: HALF_PI - angles.y, phi: HALF_PI + angles.x };
+      this.cameraRoll = this.targetCameraRoll = angles.z;
+    } else if (this.lookAngles) {
+      this.lookAngles.theta += yaw;
+      this.lookAngles.phi = THREE.MathUtils.clamp(this.lookAngles.phi + pitch, 0, Math.PI);
+    } else {
+      // Change one coordinate at a time in the chosen horizon. A horizontal
+      // drag must never change altitude, even after a frame change.
+      this.targetCameraTheta = (immediate ? this.cameraTheta : this.targetCameraTheta) + yaw;
+      this.targetCameraPhi = THREE.MathUtils.clamp((immediate ? this.cameraPhi : this.targetCameraPhi) + pitch, 0, Math.PI);
+      if (immediate) {
+        this.cameraTheta = this.targetCameraTheta;
+        this.cameraPhi = this.targetCameraPhi;
+      }
     }
-    this.targetCameraTheta += deltaDegrees * (Math.PI / 180);
+    if (immediate || this.lookingAway) this.updateCameraPosition();
+    if (notify) this.onStateChange?.();
   }
 
   public adjustRoll(deltaDegrees: number) {
-    this.targetCameraRoll += deltaDegrees * (Math.PI / 180);
+    if (!this.freeLook || !Number.isFinite(deltaDegrees)) return;
+    this.targetCameraRoll += THREE.MathUtils.degToRad(deltaDegrees);
+    this.activePreset = null;
+    this.onStateChange?.();
   }
 
   public resetOrientation() {
     this.targetCameraRoll = 0;
   }
 
-  /** Orbit around the existing focus, keeping its distance and heading. */
+  public returnToFocus() {
+    this.lookAngles = null;
+    this.activePreset = null;
+    this.updateCameraPosition();
+    this.onStateChange?.();
+  }
+
+  /** Observer elevation around a focus, or sightline altitude in the sky. */
   public setOrbitElevation(degrees: number) {
     if (!Number.isFinite(degrees)) return;
-    this.skyLookDirection = null;
-    this.targetCameraPhi = THREE.MathUtils.degToRad(90-THREE.MathUtils.clamp(degrees,-85,85));
+    this.lookAngles = null;
+    this.activePreset = null;
+    const elevation = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(degrees, -90, 90));
+    this.targetCameraPhi = HALF_PI + (this.viewMode === 'realistic' ? elevation : -elevation);
+    this.onStateChange?.();
   }
 
   /** Optical framing; independent of observer position and orbit radius. */
@@ -255,7 +296,7 @@ export class SpaceEngine {
   }
 
   public turnAround180() {
-    const direction = this.skyLookDirection?.clone() ?? this.camera.getWorldDirection(new THREE.Vector3());
+    const direction = this.camera.getWorldDirection(new THREE.Vector3());
     this.turnInPlace(direction.negate());
     this.activePreset = null;
     this.onStateChange?.();
@@ -263,6 +304,7 @@ export class SpaceEngine {
 
   public setViewMode(mode: ViewMode) {
     const previousMode = this.viewMode;
+    if (mode === previousMode) return;
     const heading = this.camera.getWorldDirection(new THREE.Vector3());
     const focus = this.catalogueFocus;
     this.viewMode = mode;
@@ -272,10 +314,14 @@ export class SpaceEngine {
     this.gridRenderer.setRingsVisible(mode !== 'realistic');
     this.gridRenderer.setGridVisible(mode !== 'realistic');
     if (mode === 'realistic') this.setObservationMode('darkAdaptedEye');
-    if (mode !== previousMode) this.rebuildAllData();
+    this.rebuildAllData();
 
     const selection = focus && this.resolveSelection(focus.type, focus.id);
-    if (selection) this.frameObject(selection);
+    // The angular sky is observed from Sol. The enlarged planetary meshes
+    // only exist on the maps, so keep the sky heading on entry.
+    if (selection?.type === 'planet' && mode === 'realistic') {
+      this.aimSky(heading, 55);
+    } else if (selection) this.frameObject(selection);
     else if (mode === 'realistic') this.aimSky(heading, 55);
     else if (previousMode === 'realistic') {
       this.aimOrbit(new THREE.Vector3(), 25);
@@ -283,7 +329,7 @@ export class SpaceEngine {
     }
 
     // The old pose and the new catalogue use different distance scales.
-    if (mode !== previousMode) this.applyTargetCameraPose();
+    this.applyTargetCameraPose();
     this.onStateChange?.();
   }
 
@@ -362,26 +408,30 @@ export class SpaceEngine {
   }
 
   public setPlaneAlignment(alignment: PlaneAlignment) {
-    if (!this.rotatePlaneAlignment(alignment)) return;
-    this.rebuildAllData();
+    if (this.navigationMode === alignment) return;
+    if (this.rotatePlaneAlignment(alignment)) this.rebuildAllData();
     this.updateCameraPosition();
     this.onStateChange?.();
   }
 
   private rotatePlaneAlignment(alignment: PlaneAlignment) {
+    // Re-level even when leaving Free for its original reference frame.
+    this.freeLook = false;
+    this.camera.up.set(0, 1, 0);
+    this.cameraRoll = this.targetCameraRoll = 0;
     if (alignment === this.planeAlignment) return false;
     const rotation = frameRotation(this.planeAlignment, alignment);
     this.cameraTarget.applyQuaternion(rotation);
     this.targetCameraTarget.applyQuaternion(rotation);
-    const current = viewDirectionToOrbitAngles(orbitOffset(1, this.cameraTheta, this.cameraPhi).applyQuaternion(rotation).negate());
-    const target = viewDirectionToOrbitAngles(orbitOffset(1, this.targetCameraTheta, this.targetCameraPhi).applyQuaternion(rotation).negate());
+    const rotateAngles = (theta: number, phi: number) =>
+      viewDirectionToOrbitAngles(inwardViewDirection(theta, phi).applyQuaternion(rotation));
+    const current = rotateAngles(this.cameraTheta, this.cameraPhi);
+    const target = rotateAngles(this.targetCameraTheta, this.targetCameraPhi);
     this.cameraTheta = current.theta;
     this.cameraPhi = current.phi;
     this.targetCameraTheta = target.theta;
     this.targetCameraPhi = target.phi;
-    // Preserve physical heading and roll, including a turn-in-place sightline.
-    this.camera.up.applyQuaternion(rotation);
-    this.skyLookDirection?.applyQuaternion(rotation);
+    if (this.lookAngles) this.lookAngles = rotateAngles(this.lookAngles.theta, this.lookAngles.phi);
     this.planeAlignment = alignment;
     this.activePreset = null;
     this.milkyWay.setPlaneAlignment(alignment);
@@ -476,10 +526,11 @@ export class SpaceEngine {
 
   public setPresetViewpoint(preset: CameraPreset) {
     if (preset === 'galactic_center' || preset === 'galactic_north') {
-      const centreDistance = scaleDistance(26700, this.viewMode);
+      const centreDistance = scaleDistance(GALACTIC_CENTRE_KPC * LY_PER_KPC, this.viewMode);
       const direction = new THREE.Vector3(centreDistance, 0, 0)
         .applyQuaternion(galacticFrameQuaternion(this.planeAlignment))
-        .sub(this.camera.position).normalize();
+        .sub(this.camera.position);
+      if (direction.lengthSq() < 1e-20) return;
       this.turnInPlace(direction);
       this.activePreset = 'galactic_center';
       this.onStateChange?.();
@@ -487,6 +538,7 @@ export class SpaceEngine {
     }
     if (preset === 'realistic_sky') {
       this.setViewMode('realistic');
+      if (this.observationMode !== 'darkAdaptedEye') this.setObservationMode('darkAdaptedEye');
       this.activePreset = preset;
       this.onStateChange?.();
       return;
@@ -496,19 +548,18 @@ export class SpaceEngine {
     this.targetCameraFov = 55;
 
     const solView = preset === 'sol_center';
-    const frameChanged = this.rotatePlaneAlignment(preset === 'look_galactic_pole' ? 'galactic' : 'ecliptic');
+    const frameChanged = !solView && this.rotatePlaneAlignment(preset === 'look_galactic_pole' ? 'galactic' : 'ecliptic');
     const modeChanged = this.viewMode !== 'linear';
     this.viewMode = 'linear';
     this.gridRenderer.setRingsVisible(!solView);
-    this.gridRenderer.setGridVisible(true);
+    this.gridRenderer.setGridVisible(!solView);
     if (frameChanged || modeChanged) this.rebuildAllData();
     this.targetCameraTarget.set(0, 0, 0);
     this.targetCameraRadius = solView ? SOL_CAMERA_RADIUS : 85;
     if (solView) {
-      // Keep planetary coordinates ecliptic-aligned, but face the Galactic
-      // centre (l=0, b=0) through Sol from the anticentre side of the system.
+      // Face the Galactic centre through Sol in the user's chosen frame.
       this.setTargetViewDirection(
-        new THREE.Vector3(1, 0, 0).applyQuaternion(galacticFrameQuaternion('ecliptic'))
+        new THREE.Vector3(1, 0, 0).applyQuaternion(galacticFrameQuaternion(this.planeAlignment))
       );
     } else {
       this.setTargetViewDirection(new THREE.Vector3(0, -1, 0));
@@ -525,7 +576,7 @@ export class SpaceEngine {
   }
 
   private aimOrbit(targetPos: THREE.Vector3, focusRadius: number) {
-    this.skyLookDirection = null;
+    this.lookAngles = null;
     this.targetCameraTarget.copy(targetPos);
     this.targetCameraRadius = THREE.MathUtils.clamp(focusRadius, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS);
     this.targetCameraFov = INSPECTION_FOV;
@@ -541,10 +592,7 @@ export class SpaceEngine {
   public focusPlanet(id: string) {
     if (!this.solSystemRenderer.planetsMap.has(id)) return;
     this.clearFocus();
-    const frameChanged = this.rotatePlaneAlignment('ecliptic');
-    if (frameChanged) this.updateCameraPosition();
     if (this.viewMode !== 'linear') this.setViewMode('linear');
-    else if (frameChanged) this.rebuildAllData();
     const selection = this.resolveSelection('planet', id);
     if (selection) this.frameObject(selection);
     this.onStateChange?.();
@@ -580,10 +628,9 @@ export class SpaceEngine {
       // the illuminated side of the ring plane so the gaps and shadows read.
       const radial = position.clone().normalize();
       const pole = new THREE.Vector3(0, 1, 0);
-      if (planet.rings) {
-        pole.applyQuaternion(planet.mesh.quaternion);
-        if (pole.dot(radial) > 0) pole.negate();
-      }
+      if (planet.rings) pole.applyQuaternion(planet.mesh.quaternion);
+      pole.applyQuaternion(this.solSystemRenderer.group.quaternion);
+      if (planet.rings && pole.dot(radial) > 0) pole.negate();
       const across = new THREE.Vector3().crossVectors(pole, radial).normalize();
       const above = new THREE.Vector3().crossVectors(radial, across);
       this.setTargetViewDirection(radial.addScaledVector(across, 0.9).addScaledVector(above, -0.8));
@@ -604,7 +651,7 @@ export class SpaceEngine {
   }
 
   private clearFocus() {
-    this.skyLookDirection = null;
+    this.lookAngles = null;
     this.catalogueFocus = null;
     this.focusedPlanetId = null;
     this.activePreset = null;
@@ -619,7 +666,7 @@ export class SpaceEngine {
   }
 
   private aimSky(direction: THREE.Vector3, fieldOfViewDeg: number) {
-    this.skyLookDirection = null;
+    this.lookAngles = null;
     this.targetCameraTarget.set(0, 0, 0);
     this.targetCameraRadius = SKY_CAMERA_RADIUS;
     this.setTargetViewDirection(direction);
@@ -647,37 +694,40 @@ export class SpaceEngine {
     this.updateCameraPosition();
   }
 
-  private turnInPlace(direction: THREE.Vector3) {
+  private holdObserver() {
     this.targetCameraTarget.copy(this.cameraTarget);
     this.targetCameraRadius = this.cameraRadius;
     this.targetCameraTheta = this.cameraTheta;
     this.targetCameraPhi = this.cameraPhi;
     this.targetCameraFov = this.cameraFov;
     this.targetCameraRoll = this.cameraRoll;
-    this.skyLookDirection = direction;
+  }
+
+  private turnInPlace(direction: THREE.Vector3) {
+    this.holdObserver();
+    this.lookAngles = viewDirectionToOrbitAngles(direction);
+    this.updateCameraPosition();
   }
 
   public updateCameraPosition() {
-    this.cameraPhi = THREE.MathUtils.clamp(this.cameraPhi, MIN_CAMERA_PHI, MAX_CAMERA_PHI);
+    this.cameraPhi = THREE.MathUtils.clamp(this.cameraPhi, 0, Math.PI);
     this.cameraRadius = THREE.MathUtils.clamp(this.cameraRadius, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS);
 
     if (this.viewMode === 'realistic') {
       this.camera.position.set(0, 0, 0);
-      this.camera.lookAt(this.skyLookDirection ?? inwardViewDirection(this.cameraTheta, this.cameraPhi));
     } else {
       this.camera.position.copy(this.cameraTarget).add(orbitOffset(this.cameraRadius, this.cameraTheta, this.cameraPhi));
-      this.camera.lookAt(this.skyLookDirection
-        ? this.camera.position.clone().add(this.skyLookDirection)
-        : this.cameraTarget);
     }
 
-    if (Math.abs(this.camera.fov - this.cameraFov) > 0.001) {
+    // Construct the frame directly. lookAt loses the meridian at the poles
+    // and can lose precision when a tiny orbit is far from the world origin.
+    const theta = this.lookAngles?.theta ?? this.cameraTheta;
+    const phi = this.lookAngles?.phi ?? this.cameraPhi;
+    this.camera.rotation.set(phi - HALF_PI, HALF_PI - theta, this.cameraRoll, 'YXZ');
+
+    if (this.camera.fov !== this.cameraFov) {
       this.camera.fov = this.cameraFov;
       this.camera.updateProjectionMatrix();
-    }
-
-    if (this.cameraRoll !== 0) {
-      this.camera.rotateZ(this.cameraRoll);
     }
 
     this.solSystemRenderer.group.visible = this.viewMode !== 'realistic' && this.camera.position.lengthSq() < 0.005 ** 2;
@@ -686,7 +736,7 @@ export class SpaceEngine {
   private setTargetViewDirection(direction: THREE.Vector3) {
     const { theta, phi } = viewDirectionToOrbitAngles(direction);
     this.targetCameraTheta = theta;
-    this.targetCameraPhi = THREE.MathUtils.clamp(phi, MIN_CAMERA_PHI, MAX_CAMERA_PHI);
+    this.targetCameraPhi = phi;
   }
 
   private zoomBy(factor: number, immediate = false) {
@@ -734,82 +784,88 @@ export class SpaceEngine {
     dom.addEventListener('webglcontextlost', event => event.preventDefault(), { signal });
     dom.addEventListener('webglcontextrestored', () => this.milkyWay.invalidate(), { signal });
 
-    dom.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      dom.setPointerCapture(e.pointerId);
-      this.pointers.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
+    // Labels sit above the canvas and must support the same gestures. Capture
+    // on the label itself so ordinary clicks still reach its inspect action.
+    const scene = this.container.parentElement ?? this.container;
+    const surface = (event: Event) => {
+      if (event.target === dom) return dom;
+      return event.target instanceof Element ? event.target.closest<HTMLElement>('#labels-container > *') : null;
+    };
+    scene.addEventListener('contextmenu', event => {
+      if (surface(event)) event.preventDefault();
+    }, { signal });
+    scene.addEventListener('pointerdown', event => {
+      const target = surface(event);
+      if (!target || (event.button !== 0 && event.button !== 2)) return;
+      target.setPointerCapture(event.pointerId);
+      this.pointers.set(event.pointerId, new THREE.Vector2(event.clientX, event.clientY));
       this.isDragging = true;
-      this.suppressClick = false;
-      this.pointerStart = { x: e.clientX, y: e.clientY };
-      this.previousMousePosition = { x: e.clientX, y: e.clientY };
+      this.suppressClick = this.pointers.size > 1 || event.button === 2;
+      this.clearHover();
     }, { signal });
 
-    dom.addEventListener('pointermove', (e) => {
-      this.updatePointer(e.clientX, e.clientY);
-      const previous = this.pointers.get(e.pointerId);
-      if (previous && this.pointers.size === 2) {
-        const other = [...this.pointers.entries()].find(([id]) => id !== e.pointerId)![1];
+    scene.addEventListener('pointermove', event => {
+      const { clientX: x, clientY: y, pointerId } = event;
+      const previous = this.pointers.get(pointerId);
+      if (!previous) {
+        if (!this.isDragging && event.target === dom && event.pointerType !== 'touch') {
+          this.updatePointer(x, y);
+          this.checkHover(x, y);
+        }
+        return;
+      }
+      if (this.pointers.size === 2) {
+        const other = [...this.pointers.entries()].find(([id]) => id !== pointerId)![1];
         const oldDistance = previous.distanceTo(other);
-        previous.set(e.clientX, e.clientY);
+        previous.set(x, y);
         const newDistance = previous.distanceTo(other);
         if (newDistance > 0 && oldDistance > 0) this.zoomBy(oldDistance / newDistance, true);
-        this.suppressClick = true;
-        this.previousMousePosition = { x: e.clientX, y: e.clientY };
         return;
       }
-      previous?.set(e.clientX, e.clientY);
-
-      if (this.isDragging) {
-        if (Math.hypot(e.clientX - this.pointerStart.x, e.clientY - this.pointerStart.y) > 4) this.suppressClick = true;
-        const deltaX = e.clientX - this.previousMousePosition.x;
-        const deltaY = e.clientY - this.previousMousePosition.y;
-
-        if (this.skyLookDirection) {
-          this.adjustYaw(deltaX * 0.25);
-          this.adjustPitch(deltaY * 0.25);
-          this.previousMousePosition = { x: e.clientX, y: e.clientY };
-          return;
-        }
-
-        this.targetCameraTheta -= deltaX * 0.005;
-        this.targetCameraPhi = THREE.MathUtils.clamp(
-          this.targetCameraPhi - deltaY * 0.005,
-          MIN_CAMERA_PHI,
-          MAX_CAMERA_PHI
-        );
-
-        this.cameraTheta = this.targetCameraTheta;
-        this.cameraPhi = this.targetCameraPhi;
-
-        this.previousMousePosition = { x: e.clientX, y: e.clientY };
-        return;
-      }
-
-      this.checkHover(e.clientX, e.clientY);
+      const dx = x - previous.x, dy = y - previous.y;
+      if (!this.suppressClick && Math.hypot(dx, dy) <= 4) return;
+      this.suppressClick = true;
+      previous.set(x, y);
+      if (this.pointers.size !== 1) return;
+      // Match the angular size of a pixel at the centre of the view, including
+      // through a narrow field of view. Dragging pulls the sky with the pointer.
+      const radians = 2 * Math.tan(THREE.MathUtils.degToRad(this.cameraFov / 2)) / Math.max(1, dom.clientHeight);
+      this.rotateView(-dx * radians, dy * radians, true);
     }, { signal });
 
-    const releasePointer = (e: PointerEvent) => {
-      this.pointers.delete(e.pointerId);
+    const releasePointer = (event: PointerEvent) => {
+      if (!this.pointers.delete(event.pointerId)) return;
       this.isDragging = this.pointers.size > 0;
-      const remaining = [...this.pointers.values()][0];
-      if (remaining) this.previousMousePosition = { x: remaining.x, y: remaining.y };
-      if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId);
     };
-    dom.addEventListener('pointerup', releasePointer, { signal });
-    dom.addEventListener('pointercancel', releasePointer, { signal });
-    dom.addEventListener('lostpointercapture', releasePointer, { signal });
+    scene.addEventListener('pointerup', releasePointer, { signal });
+    scene.addEventListener('pointercancel', releasePointer, { signal });
+    scene.addEventListener('lostpointercapture', releasePointer, { signal });
+    dom.addEventListener('pointerleave', () => this.clearHover(), { signal });
 
-    dom.addEventListener('wheel', (e) => {
-      if (e.deltaY === 0) return;
-      e.preventDefault();
-      this.zoomBy(e.deltaY > 0 ? 1.15 : 0.85);
+    scene.addEventListener('wheel', event => {
+      if (!surface(event) || event.deltaY === 0) return;
+      event.preventDefault();
+      this.clearHover();
+      this.zoomBy(event.deltaY > 0 ? 1.15 : 0.85);
     }, { passive: false, signal });
 
-    dom.addEventListener('click', e => {
-      if (this.suppressClick) { this.suppressClick = false; return; }
-      this.updatePointer(e.clientX, e.clientY);
+    scene.addEventListener('click', event => {
+      if (!surface(event)) return;
+      if (this.suppressClick && event.detail > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.suppressClick = false;
+        return;
+      }
+      if (event.target !== dom) return;
+      this.updatePointer(event.clientX, event.clientY);
       this.checkClick();
-    }, { signal });
+    }, { capture: true, signal });
+  }
+
+  private clearHover() {
+    this.onHoverObject?.(null, { x: 0, y: 0 });
+    this.renderer.domElement.style.cursor = 'grab';
   }
 
   private updatePointer(x: number, y: number) {

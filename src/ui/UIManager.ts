@@ -1,4 +1,4 @@
-import { SpaceEngine, ObjectSelection, SelectedObjectType } from '../engine/SpaceEngine';
+import { SpaceEngine, NavigationMode, ObjectSelection, SelectedObjectType } from '../engine/SpaceEngine';
 import { PLANET_EPHEMERIS, LY_PER_AU } from '../utils/ephemeris';
 import { getSpectralCssColor } from '../utils/coordinates';
 import { AudioEngine } from './AudioEngine';
@@ -67,11 +67,16 @@ export class UIManager {
           <div class="logo-icon">✨</div>
           <div class="brand-text">
             <h1>SOL & NEARBY UNIVERSE</h1>
-            <span class="subtext">3D Cosmic Exploration • 50 Light-Year Radius</span>
+            <span class="subtext" id="map-readout">Linear map</span>
           </div>
         </div>
 
-        <details class="navigation-options" id="navigation-options">
+        <div class="navigation-modes" role="group" aria-label="Camera navigation">
+          <button data-navigation="galactic" title="Keep the Milky Way plane level. Zero azimuth points along the Galactic centre direction.">Galactic</button>
+          <button data-navigation="ecliptic" title="Keep the Solar System plane level. Zero azimuth points toward the March equinox.">Ecliptic</button>
+          <button data-navigation="free" title="Turn in place on local axes. Use Q and E to roll.">Free</button>
+        </div>
+        <details class="navigation-options" id="navigation-options" name="camera-panel">
         <summary>Explore & settings</summary>
         <div class="nav-controls">
           <!-- VIEW MODE SELECTOR -->
@@ -100,8 +105,8 @@ export class UIManager {
             <button id="btn-top-g-pole" class="btn-preset" title="Top-down view looking from North Galactic Pole down at Sol and Galactic Plane">
               🌌 Top View (Galactic Pole)
             </button>
-            <button id="btn-plane-align" class="btn-preset" title="Switch horizontal alignment between Planetary Ecliptic Plane and Galactic Plane">
-              🪐 Plane: Ecliptic
+            <button id="btn-top-e-pole" class="btn-preset" title="Look down at Sol from above the Solar System plane">
+              Top view (Ecliptic)
             </button>
             <button id="btn-view-sol" class="btn-preset active" title="Close Solar System view centred on Sol, facing the Galactic centre">
               ☀️ Sol Planetary Zoom
@@ -182,35 +187,39 @@ export class UIManager {
         </div>
       </div>
 
-      <!-- SINGLE AXIS ORIENTATION CONTROL HUD -->
-      <details class="axis-hud-panel" id="orientation-options">
-        <summary class="axis-hud-title">View angle & orientation</summary>
+      <button id="btn-return-focus" title="Resume the original orbit or sky heading at this zoom" hidden>Return to focus</button>
+      <details class="axis-hud-panel" id="orientation-options" name="camera-panel">
+        <summary class="axis-hud-title">
+          <span>Orientation</span>
+          <span id="axis-telemetry-readout" class="axis-telemetry-readout"></span>
+        </summary>
+        <div class="orientation-body">
+        <p id="navigation-hint"></p>
         <div class="axis-btn-row">
-          <span class="axis-label">Pitch (Elevation):</span>
-          <button id="btn-pitch-up" class="btn-axis" title="Tilt camera Up (Pitch +5°)">Pitch ▲</button>
-          <button id="btn-pitch-dn" class="btn-axis" title="Tilt camera Down (Pitch -5°)">Pitch ▼</button>
-
-          <span class="axis-label">Yaw (Heading):</span>
-          <button id="btn-yaw-left" class="btn-axis" title="Pan camera Left (Yaw -5°)">Yaw ◄</button>
-          <button id="btn-yaw-right" class="btn-axis" title="Pan camera Right (Yaw +5°)">Yaw ►</button>
-
-          <span class="axis-label">Roll (Rotation):</span>
-          <button id="btn-roll-ccw" class="btn-axis" title="Roll camera Counter-Clockwise (Roll -5°)">Roll ↶</button>
-          <button id="btn-roll-cw" class="btn-axis" title="Roll camera Clockwise (Roll +5°)">Roll ↷</button>
-
-          <button id="btn-axis-reset" class="btn-axis btn-axis-reset" title="Reset Camera Roll to Horizontal Level">Level ⚖️</button>
+          <span class="axis-label">Look 5°</span>
+          <button id="btn-yaw-left" class="btn-axis" title="Look left (←)">← Left</button>
+          <button id="btn-yaw-right" class="btn-axis" title="Look right (→)">Right →</button>
+          <button id="btn-pitch-up" class="btn-axis" title="Look up (↑)">↑ Up</button>
+          <button id="btn-pitch-dn" class="btn-axis" title="Look down (↓)">↓ Down</button>
         </div>
-        <div id="axis-telemetry-readout" class="axis-telemetry-readout">
-          Solar System · Facing the Galactic centre
+        <div class="axis-btn-row" id="roll-controls" hidden>
+          <span class="axis-label">Roll 5°</span>
+          <button id="btn-roll-ccw" class="btn-axis" title="Roll counterclockwise (Q)">↶ Q</button>
+          <button id="btn-roll-cw" class="btn-axis" title="Roll clockwise (E)">↷ E</button>
+          <button id="btn-axis-reset" class="btn-axis" title="Level the horizon (R)">Reset roll</button>
+          <span id="roll-readout"></span>
         </div>
         <div class="view-angle-controls">
-          <span>Orbit view</span>
+          <span id="elevation-label">Orbit view</span>
           <button class="btn-axis" data-elevation="75" title="Look down at the current focus without changing distance">Above</button>
           <button class="btn-axis" data-elevation="0" title="View the current focus at the selected coordinate plane">Level</button>
           <button class="btn-axis" data-elevation="-45" title="Look up at the current focus without changing distance">Below</button>
+        </div>
+        <div class="view-angle-controls">
           <label for="view-fov">Field of view</label>
           <input id="view-fov" type="range" min="0" max="100" step="0.1" value="93.4" aria-label="Field of view" />
           <output id="view-fov-value" for="view-fov">55°</output>
+        </div>
         </div>
       </details>
       </div>
@@ -260,57 +269,75 @@ export class UIManager {
     this.modalElem = document.getElementById('detail-modal')!;
     this.searchInput = document.getElementById('search-input') as HTMLInputElement;
     this.searchResultsElem = document.getElementById('search-results')!;
-    // Keep the sky usable on smaller screens; every control remains accessible
-    // in keyboard-operable disclosures with independently scrollable contents.
-    const wideScreen = window.matchMedia('(min-width: 1600px)');
-    const adaptControls = () => {
-      (document.getElementById('navigation-options') as HTMLDetailsElement).open = wideScreen.matches;
-      (document.getElementById('orientation-options') as HTMLDetailsElement).open = wideScreen.matches;
-    };
-    adaptControls();
-    wideScreen.addEventListener('change', adaptControls);
-
     this.bindUIEvents();
   }
 
   private updateOrientationTelemetry() {
-    const readout = document.getElementById('axis-telemetry-readout');
-    if (!readout) return;
-
-    // Orbit angles describe camera position; telemetry describes the actual
-    // inward line of sight, which is the opposite direction.
     const direction = this.engine.camera.getWorldDirection(new Vector3());
+    const altitude = Math.asin(Math.min(1, Math.max(-1, direction.y))) * 180 / Math.PI;
+    const azimuth = (Math.atan2(-direction.z, direction.x) * 180 / Math.PI + 360) % 360;
+    const az = Math.hypot(direction.x, direction.z) < 1e-8 ? '—' : (Math.round(azimuth * 10) / 10 % 360).toFixed(1) + '°';
+    const alt = (Math.abs(altitude) < 0.05 ? 0 : altitude).toFixed(1) + '°';
+    const text = (id: string, value: string) => {
+      const node = document.getElementById(id)!;
+      if (node.textContent !== value) node.textContent = value;
+    };
+    text('axis-telemetry-readout', `Az ${az}   Alt ${alt}`);
+    text('roll-readout', `${(this.engine.cameraRoll * 180 / Math.PI).toFixed(1)}°`);
     const fov = this.engine.targetCameraFov;
-    const fovSlider = document.getElementById('view-fov') as HTMLInputElement;
-    if (document.activeElement !== fovSlider) fovSlider.value = String(Math.log(fov/0.05)/Math.log(1800)*100);
-    document.getElementById('view-fov-value')!.textContent = `${fov < 1 ? fov.toFixed(2) : fov.toFixed(1)}°`;
-    fovSlider.setAttribute('aria-valuetext', `${fov.toFixed(2)} degrees`);
-    const pitchDeg = Math.round(Math.asin(direction.y) * (180 / Math.PI));
-    const yawRaw = ((Math.atan2(-direction.z, direction.x) * (180 / Math.PI)) + 360) % 360;
-    const yawDeg = Math.round(yawRaw) % 360;
-    const rollDeg = Math.round(this.engine.cameraRoll * (180 / Math.PI));
-    const radiusLy = this.engine.cameraRadius;
-
-    let radText = `${radiusLy.toFixed(4)} ly`;
-    if (radiusLy < 0.0001) {
-      const au = radiusLy * 63241.077;
-      radText = au < 0.1 ? `${(au * 149597870).toLocaleString(undefined, { maximumFractionDigits: 0 })} km` : `${au.toFixed(2)} AU`;
-    }
-
-    const location = this.engine.viewMode === 'realistic' ? 'Observer at Sol' : `View Scale: ${radText}`;
-    readout.textContent = `Pitch: ${pitchDeg}° | Yaw: ${yawDeg}° | Roll: ${rollDeg}° | ${location}`;
+    const slider = document.getElementById('view-fov') as HTMLInputElement;
+    const sliderValue = Math.log(fov / 0.05) / Math.log(1800) * 100;
+    if (Math.abs(slider.valueAsNumber - sliderValue) > 0.051) slider.valueAsNumber = sliderValue;
+    const fovText = fov.toFixed(fov < 1 ? 2 : 1) + '°';
+    text('view-fov-value', fovText);
+    if (slider.getAttribute('aria-valuetext') !== fovText) slider.setAttribute('aria-valuetext', fovText);
+    const radius = this.engine.cameraRadius;
+    const au = radius / LY_PER_AU;
+    const distance = radius < 0.01
+      ? au < 0.1 ? `${Math.round(au * 149597870).toLocaleString()} km` : `${au.toFixed(2)} AU`
+      : `${radius.toLocaleString(undefined, { maximumFractionDigits: 2 })} ly`;
+    const map = this.engine.viewMode === 'realistic' ? 'Sky from Sol' :
+      this.engine.viewMode === 'logarithmic' ? 'Compressed map' : `Orbit · ${distance}`;
+    text('map-readout', `${map}  ·  FOV ${this.engine.cameraFov.toFixed(this.engine.cameraFov < 1 ? 2 : 1)}°`);
   }
 
   private syncEngineControls() {
+    const mark = (button: Element, active: boolean) => {
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    };
     const modes = { linear: 'btn-mode-easy', logarithmic: 'btn-mode-log', realistic: 'btn-mode-real' };
-    Object.values(modes).forEach(id => document.getElementById(id)!.classList.toggle('active', id === modes[this.engine.viewMode]));
-    const presets = { sol_center: 'btn-view-sol', galactic_center: 'btn-center-galactic-center', look_galactic_pole: 'btn-top-g-pole' };
-    Object.entries(presets).forEach(([preset,id]) => document.getElementById(id)!.classList.toggle('active', preset === this.engine.activePreset));
-    document.getElementById('btn-plane-align')!.textContent = `🪐 Plane: ${this.engine.planeAlignment === 'galactic' ? 'Galactic' : 'Ecliptic'}`;
-    (document.getElementById('chk-rings') as HTMLInputElement).checked = this.engine.gridRenderer.ringsVisible;
+    Object.values(modes).forEach(id => mark(document.getElementById(id)!, id === modes[this.engine.viewMode]));
+    const presets = {
+      sol_center: 'btn-view-sol', galactic_center: 'btn-center-galactic-center',
+      look_galactic_pole: 'btn-top-g-pole', ecliptic_north: 'btn-top-e-pole'
+    };
+    Object.entries(presets).forEach(([preset,id]) => mark(document.getElementById(id)!, preset === this.engine.activePreset));
+    document.querySelectorAll<HTMLElement>('[data-navigation]').forEach(button => mark(button, button.dataset.navigation === this.engine.navigationMode));
+    const free = this.engine.navigationMode === 'free';
+    const sky = this.engine.viewMode === 'realistic';
+    document.getElementById('btn-return-focus')!.hidden = !this.engine.lookingAway;
+    document.getElementById('roll-controls')!.hidden = !free;
+    document.querySelectorAll<HTMLButtonElement>('#roll-controls button').forEach(button => button.disabled = !free);
+    const reference = this.engine.planeAlignment === 'galactic'
+      ? 'Galactic plane · 0° toward the Galactic centre'
+      : 'Ecliptic (Solar System) · 0° toward the March equinox';
+    const help = free ? 'Drag to turn in place. Q and E roll the camera.'
+      : 'Drag with either button or use the arrows. Azimuth increases to the left. Altitude is positive above the plane.';
+    document.getElementById('navigation-hint')!.textContent = `${reference}. ${help}`;
+    document.getElementById('elevation-label')!.textContent = sky ? 'Sky altitude' : 'Orbit view';
+    document.querySelectorAll<HTMLButtonElement>('[data-elevation]').forEach(button => {
+      const angle = Number(button.dataset.elevation);
+      button.textContent = sky ? `${angle > 0 ? '+' : ''}${angle}°` : angle > 0 ? 'Above' : angle < 0 ? 'Below' : 'Level';
+      button.title = sky ? `Look at altitude ${angle}°` : `Orbit the current focus at an elevation of ${angle}°`;
+    });
+    const rings = document.getElementById('chk-rings') as HTMLInputElement;
+    rings.checked = this.engine.gridRenderer.ringsVisible;
+    rings.disabled = sky;
     (document.getElementById('chk-planet-orbits') as HTMLInputElement).checked = this.engine.solSystemRenderer.orbitsVisible;
-    document.querySelectorAll<HTMLElement>('.btn-spectral').forEach(button => button.classList.toggle('active', button.dataset.class === this.engine.spectralFilter));
-    document.querySelectorAll<HTMLElement>('[data-planet]').forEach(button => button.classList.toggle('active', button.dataset.planet === this.engine.focusedPlanetId));
+    document.querySelectorAll<HTMLElement>('.btn-spectral').forEach(button => mark(button, button.dataset.class === this.engine.spectralFilter));
+    document.querySelectorAll<HTMLElement>('[data-planet]').forEach(button => mark(button, button.dataset.planet === this.engine.focusedPlanetId));
+    this.updateOrientationTelemetry();
     const enhanced = this.engine.observationMode === 'enhancedOptical';
     const exposure = document.getElementById('btn-exposure')!;
     exposure.textContent = enhanced ? '📷 Enhanced Exposure' : '🌙 Eye Exposure';
@@ -341,78 +368,18 @@ export class UIManager {
   }
 
   private bindUIEvents() {
-    const btnModeEasy = document.getElementById('btn-mode-easy')!;
-    const btnModeLog = document.getElementById('btn-mode-log')!;
-    const btnModeReal = document.getElementById('btn-mode-real')!;
-    const btnCenterGalacticCenter = document.getElementById('btn-center-galactic-center')!;
-    const btnTurn180 = document.getElementById('btn-turn-180')!;
-    const btnTopGPole = document.getElementById('btn-top-g-pole')!;
-    const btnPlaneAlign = document.getElementById('btn-plane-align')!;
-    const btnViewSol = document.getElementById('btn-view-sol')!;
-    const modeBtns = [btnModeEasy, btnModeLog, btnModeReal];
-    const presetBtns = [btnCenterGalacticCenter, btnTopGPole, btnViewSol];
-    const syncRingsCheckbox = (checked: boolean) => {
-      (document.getElementById('chk-rings') as HTMLInputElement).checked = checked;
-    };
-
-    btnModeEasy.addEventListener('click', () => {
-      this.setActiveBtn(modeBtns, btnModeEasy);
-      presetBtns.forEach(button => button.classList.remove('active'));
-      this.engine.setViewMode('linear');
-      syncRingsCheckbox(true);
-    });
-
-    btnModeLog.addEventListener('click', () => {
-      this.setActiveBtn(modeBtns, btnModeLog);
-      presetBtns.forEach(button => button.classList.remove('active'));
-      this.engine.setViewMode('logarithmic');
-      syncRingsCheckbox(true);
-    });
-
-    btnModeReal.addEventListener('click', () => {
-      this.setActiveBtn(modeBtns, btnModeReal);
-      presetBtns.forEach(button => button.classList.remove('active'));
-      this.engine.setPresetViewpoint('realistic_sky');
-      const exposure = document.getElementById('btn-exposure')!;
-      exposure.textContent = '🌙 Eye Exposure';
-      exposure.classList.remove('active');
-      exposure.setAttribute('aria-pressed', 'false');
-      syncRingsCheckbox(false);
-    });
-
-    btnCenterGalacticCenter.addEventListener('click', () => {
-      this.setActiveBtn(presetBtns, btnCenterGalacticCenter);
-      this.engine.setPresetViewpoint('galactic_center');
-    });
-
-    btnTurn180.addEventListener('click', () => {
-      this.engine.turnAround180();
-    });
-
-    btnTopGPole.addEventListener('click', () => {
-      this.setActiveBtn(presetBtns, btnTopGPole);
-      this.setActiveBtn(modeBtns, btnModeEasy);
-      this.engine.setPresetViewpoint('look_galactic_pole');
-      btnPlaneAlign.textContent = '🪐 Plane: Galactic';
-      syncRingsCheckbox(true);
-    });
-
-    btnPlaneAlign.addEventListener('click', () => {
-      if (this.engine.planeAlignment === 'ecliptic') {
-        this.engine.setPlaneAlignment('galactic');
-        btnPlaneAlign.textContent = '🪐 Plane: Galactic';
-      } else {
-        this.engine.setPlaneAlignment('ecliptic');
-        btnPlaneAlign.textContent = '🪐 Plane: Ecliptic';
-      }
-    });
-
-    btnViewSol.addEventListener('click', () => {
-      this.setActiveBtn(presetBtns, btnViewSol);
-      this.setActiveBtn(modeBtns, btnModeEasy);
-      this.engine.setPresetViewpoint('sol_center');
-      btnPlaneAlign.textContent = '🪐 Plane: Ecliptic';
-      syncRingsCheckbox(false);
+    const click = (id: string, handler: () => void) => document.getElementById(id)!.addEventListener('click', handler);
+    click('btn-mode-easy', () => this.engine.setViewMode('linear'));
+    click('btn-mode-log', () => this.engine.setViewMode('logarithmic'));
+    click('btn-mode-real', () => this.engine.setPresetViewpoint('realistic_sky'));
+    click('btn-center-galactic-center', () => this.engine.setPresetViewpoint('galactic_center'));
+    click('btn-turn-180', () => this.engine.turnAround180());
+    click('btn-top-g-pole', () => this.engine.setPresetViewpoint('look_galactic_pole'));
+    click('btn-top-e-pole', () => this.engine.setPresetViewpoint('ecliptic_north'));
+    click('btn-view-sol', () => this.engine.setPresetViewpoint('sol_center'));
+    click('btn-return-focus', () => this.engine.returnToFocus());
+    document.querySelectorAll<HTMLButtonElement>('[data-navigation]').forEach(button => {
+      button.addEventListener('click', () => this.engine.setNavigationMode(button.dataset.navigation as NavigationMode));
     });
 
     const simulationDate = document.getElementById('simulation-date') as HTMLInputElement;
@@ -575,16 +542,11 @@ export class UIManager {
     btnExposure.addEventListener('click', () => {
       const enhanced = this.engine.observationMode === 'darkAdaptedEye';
       this.engine.setObservationMode(enhanced ? 'enhancedOptical' : 'darkAdaptedEye');
-      btnExposure.textContent = enhanced ? '📷 Enhanced Exposure' : '🌙 Eye Exposure';
-      btnExposure.classList.toggle('active', enhanced);
-      btnExposure.setAttribute('aria-pressed', String(enhanced));
     });
 
     const spectralBtns = document.querySelectorAll('.btn-spectral');
     spectralBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        spectralBtns.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
         const specClass = btn.getAttribute('data-class') || 'ALL';
         this.engine.setSpectralFilter(specClass);
       });
@@ -603,11 +565,6 @@ export class UIManager {
         this.searchResultsElem.classList.add('hidden');
       }
     });
-  }
-
-  private setActiveBtn(btnGroup: HTMLElement[], activeBtn: HTMLElement) {
-    btnGroup.forEach(b => b.classList.remove('active'));
-    activeBtn.classList.add('active');
   }
 
   private async changeSkySource(mode: 'photo' | 'render') {
@@ -721,6 +678,8 @@ export class UIManager {
   private showDetailModal(selection: ObjectSelection) {
     const { type, data, position } = selection;
     const content = document.getElementById('modal-content')!;
+    content.scrollTop = 0;
+    this.tooltipElem.classList.add('hidden');
 
     if (type === 'planet') {
       const appearance = PLANET_APPEARANCE[data.id];

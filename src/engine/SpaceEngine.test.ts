@@ -21,9 +21,11 @@ function cameraHarness(): SpaceEngine {
     cameraPhi: 1.2,
     cameraRoll: 0,
     cameraFov: 55,
+    targetCameraFov: 55,
     targetCameraTheta: 1,
     targetCameraPhi: 1.2,
-    skyLookDirection: null,
+    lookAngles: null,
+    freeLook: false,
     spectralFilter: 'ALL',
     camera: new THREE.PerspectiveCamera(55,1,1e-11,1e8),
     viewMode: 'linear',
@@ -80,6 +82,7 @@ describe('Solar System opening/reset preset', () => {
 
   it('reverses a polar sightline in place and restores it on a second turn', () => {
     const engine = cameraHarness();
+    engine.setNavigationMode('free');
     engine.cameraPhi = 0.0001;
     engine.cameraRoll = 0.3;
     engine.updateCameraPosition();
@@ -115,22 +118,139 @@ describe('Solar System opening/reset preset', () => {
   });
 });
 
+function settle(engine: SpaceEngine) {
+  engine.cameraTarget.copy(engine.targetCameraTarget);
+  engine.cameraRadius = engine.targetCameraRadius;
+  engine.cameraTheta = engine.targetCameraTheta;
+  engine.cameraPhi = engine.targetCameraPhi;
+  engine.cameraRoll = engine.targetCameraRoll;
+  engine.cameraFov = engine.targetCameraFov;
+  engine.updateCameraPosition();
+}
+
+function checkLevel(engine: SpaceEngine) {
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(engine.camera.quaternion);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(engine.camera.quaternion);
+  expect(right.y).toBeCloseTo(0, 12);
+  expect(up.y).toBeGreaterThan(-1e-12);
+  expect(engine.cameraRoll).toBe(0);
+  expect(engine.targetCameraRoll).toBe(0);
+}
+
+describe('altitude and azimuth navigation', () => {
+  it.each(['galactic', 'ecliptic'] as const)('keeps the %s horizon level around a focus and at both poles', frame => {
+    const engine = cameraHarness();
+    engine.setNavigationMode(frame);
+    engine.setPresetViewpoint('sol_center');
+    settle(engine);
+    const start = engine.camera.getWorldDirection(new THREE.Vector3());
+    const focus = engine.cameraTarget.clone();
+    const distance = engine.cameraRadius;
+    engine.adjustYaw(37);
+    engine.adjustRoll(90);
+    settle(engine);
+    const heading = engine.camera.getWorldDirection(new THREE.Vector3());
+    expect(heading.y).toBeCloseTo(start.y, 12);
+    expect(heading.angleTo(start)).toBeGreaterThan(0.5);
+    checkLevel(engine);
+    const meridian = engine.cameraTheta;
+    for (const sign of [1, -1]) {
+      engine.adjustPitch(sign * 270);
+      settle(engine);
+      expect(engine.camera.getWorldDirection(new THREE.Vector3()).y).toBeCloseTo(sign, 12);
+      checkLevel(engine);
+      engine.adjustPitch(-sign * 5);
+      settle(engine);
+      expect(engine.cameraTheta).toBe(meridian);
+      expect(engine.camera.getWorldDirection(new THREE.Vector3()).y).toBeCloseTo(sign * Math.cos(Math.PI / 36), 12);
+      expect(engine.camera.position.distanceTo(focus)).toBeCloseTo(distance, 12);
+      checkLevel(engine);
+    }
+    expect(engine.navigationMode).toBe(frame);
+    expect(engine.activePreset).toBeNull();
+  });
+
+  it('levels an in-place turn and restores the exact focus at its current zoom', () => {
+    const engine = cameraHarness();
+    engine.setNavigationMode('galactic');
+    engine.updateCameraPosition();
+    const start = engine.camera.position.clone();
+    const orientation = engine.camera.quaternion.clone();
+    engine.setPresetViewpoint('galactic_center');
+    engine.adjustPitch(190);
+    engine.adjustYaw(75);
+    engine.adjustPitch(-20);
+    expect(engine.lookingAway).toBe(true);
+    expect(engine.camera.position.distanceTo(start)).toBeLessThan(1e-12);
+    expect(engine.camera.getWorldDirection(new THREE.Vector3()).y).toBeCloseTo(Math.cos(Math.PI / 9), 12);
+    checkLevel(engine);
+    engine.setFieldOfView(2);
+    settle(engine);
+    engine.returnToFocus();
+    expect(engine.lookingAway).toBe(false);
+    expect(engine.camera.fov).toBe(2);
+    expect(engine.camera.quaternion.angleTo(orientation)).toBeLessThan(1e-7);
+    expect(engine.camera.position.distanceTo(start)).toBeLessThan(1e-12);
+  });
+
+  it('allows local turns through the pole only in Free and re-levels on exit even in the same frame', () => {
+    const engine = cameraHarness();
+    engine.setNavigationMode('galactic');
+    engine.setPresetViewpoint('sol_center');
+    settle(engine);
+    const before = engine.camera.position.clone();
+    engine.setNavigationMode('free');
+    const expected = engine.camera.clone();
+    expected.rotateX(THREE.MathUtils.degToRad(110));
+    expected.rotateY(THREE.MathUtils.degToRad(-35));
+    expected.rotateZ(THREE.MathUtils.degToRad(20));
+    engine.adjustPitch(110);
+    engine.adjustYaw(35);
+    engine.adjustRoll(20);
+    settle(engine);
+    expect(engine.camera.quaternion.angleTo(expected.quaternion)).toBeLessThan(1e-7);
+    expect(engine.camera.position.distanceTo(before)).toBeLessThan(1e-12);
+    engine.setNavigationMode('galactic');
+    checkLevel(engine);
+    expect(engine.camera.getWorldDirection(new THREE.Vector3()).distanceTo(expected.getWorldDirection(new THREE.Vector3()))).toBeLessThan(1e-12);
+    expect(engine.camera.position.distanceTo(before)).toBeLessThan(1e-12);
+  });
+
+  it('uses sky altitude when viewing from Sol, preserving angular zoom', () => {
+    const engine = cameraHarness();
+    engine.viewMode = 'realistic';
+    engine.focusSkyDirection(new THREE.Vector3(0, 0, -1), 3);
+    engine.setOrbitElevation(75);
+    settle(engine);
+    expect(engine.camera.getWorldDirection(new THREE.Vector3()).y).toBeCloseTo(Math.sin(75 * Math.PI / 180), 12);
+    engine.setNavigationMode('galactic');
+    engine.adjustYaw(-10);
+    settle(engine);
+    checkLevel(engine);
+    expect(engine.camera.position.lengthSq()).toBe(0);
+    expect(engine.camera.fov).toBe(3);
+  });
+});
+
 describe('frame and catalogue state regressions', () => {
-  it('reveals the planetary terminator and the sunlit side of Saturn’s rings across orbital dates', () => {
+  it.each(['galactic', 'ecliptic'] as const)('reveals the terminator and sunlit rings in the %s frame across orbital dates', frame => {
     const engine = cameraHarness();
     engine.solSystemRenderer = new SolSystemRenderer();
+    engine.setNavigationMode(frame);
+    engine.solSystemRenderer.setPlaneAlignment(frame);
     for (const date of ['2010-01-01', '2025-07-01', '2041-03-01']) {
       engine.solSystemRenderer.updateDate(new Date(date));
       for (const id of ['earth', 'saturn']) {
         engine.focusPlanet(id);
         const { mesh, rings } = engine.solSystemRenderer.planetsMap.get(id)!;
-        const sun = mesh.position.clone().normalize().negate();
+        expect(engine.navigationMode).toBe(frame);
+        const sun = mesh.getWorldPosition(new THREE.Vector3()).normalize().negate();
         const observer = orbitOffset(1, engine.targetCameraTheta, engine.targetCameraPhi);
         const phase = THREE.MathUtils.radToDeg(observer.angleTo(sun));
         expect(phase).toBeGreaterThan(40);
         expect(phase).toBeLessThan(60);
         if (rings) {
-          const pole = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
+          const pole = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.getWorldQuaternion(new THREE.Quaternion()));
           expect(pole.dot(observer) * pole.dot(sun)).toBeGreaterThan(0);
         }
       }
@@ -169,7 +289,7 @@ describe('frame and catalogue state regressions', () => {
     engine.deepSpaceRenderer.dispose();
   });
 
-  it('transforms current and gliding camera anchors, orbit offsets, heading and roll together', () => {
+  it('transforms both orbit anchors and sightlines, levelling the camera in the new frame', () => {
     const engine = cameraHarness();
     engine.cameraRoll = 0.35;
     engine.targetCameraRadius = 12;
@@ -179,14 +299,13 @@ describe('frame and catalogue state regressions', () => {
     engine.updateCameraPosition();
     const position = engine.camera.position.clone();
     const direction = engine.camera.getWorldDirection(new THREE.Vector3());
-    const up = new THREE.Vector3(0,1,0).applyQuaternion(engine.camera.quaternion);
     const target = engine.targetCameraTarget.clone();
     const futureOffset = orbitOffset(12,2.4,0.6);
     const rotation = frameRotation('ecliptic', 'galactic');
     engine.setPlaneAlignment('galactic');
     expect(engine.camera.position.distanceTo(position.applyQuaternion(rotation))).toBeLessThan(1e-12);
     expect(engine.camera.getWorldDirection(new THREE.Vector3()).distanceTo(direction.applyQuaternion(rotation))).toBeLessThan(1e-10);
-    expect(new THREE.Vector3(0,1,0).applyQuaternion(engine.camera.quaternion).distanceTo(up.applyQuaternion(rotation))).toBeLessThan(1e-10);
+    checkLevel(engine);
     expect(engine.targetCameraTarget.distanceTo(target.applyQuaternion(rotation))).toBeLessThan(1e-12);
     expect(orbitOffset(12,engine.targetCameraTheta,engine.targetCameraPhi).distanceTo(futureOffset.applyQuaternion(rotation))).toBeLessThan(1e-12);
     expect(engine.cameraRadius).toBe(0.0003);

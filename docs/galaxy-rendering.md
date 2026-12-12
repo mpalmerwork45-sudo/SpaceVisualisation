@@ -140,17 +140,34 @@ The catalogue uses one point buffer for unresolved stars and a separate marker
 for Sol. Screen-space picking uses the same pixel radii as the star draw.
 
 Changing coordinate alignment transforms the current and target camera anchors,
-orbit directions, up vector and all planetary/orbital geometry together, preserving
-physical position, heading and zoom. Selection actions resolve catalogue IDs in
+orbit directions and planetary geometry together, preserving physical position,
+heading and zoom. The selected plane becomes horizontal with north up.
+Selection actions resolve catalogue IDs in
 the current mode and frame. Switching modes reframes the focused catalogue object
 at the new distance or angular scale. Spectral filters persist through rebuilds. Explicit search reveals
 a filtered-out star by clearing the incompatible filter. Brown dwarfs group L/T/Y.
 
 Startup and the Sol Planetary Zoom preset centre on Sol at 0.0003 ly (~19 AU),
-looking directly toward the Galactic centre (l=0°, b=0°). The scene remains
-ecliptic-aligned for planetary orbits; the camera direction is transformed into
-that frame. Startup applies the pose before rendering, without a glide from
-another orientation. The separate Galactic Pole top-view preset is unchanged.
+looking directly toward the Galactic centre (l=0°, b=0°). Startup uses
+Galactic navigation. Solar System reset and planet inspection keep the chosen
+navigation mode. The two top views deliberately select their named plane.
+
+## Camera navigation
+
+**Galactic** and **Ecliptic** keep the horizon level. Drag with either mouse
+button or a finger to orbit the focus. Horizontal motion changes azimuth,
+vertical motion changes altitude, and altitude stops at the poles. Arrow keys
+make 5° adjustments. The readout follows the sightline, so looking down from
+above a planet gives a negative altitude. Azimuth increases toward the left
+when north is up, following the catalogue longitude convention. Zero is the
+direction from Sol toward the Galactic centre or the J2000 March equinox,
+respectively. Azimuth is undefined at the poles.
+
+**Free** turns in place about the camera's own axes. Use Q and E to roll,
+and R to level the horizon. The readout still uses the last chosen reference
+plane. Switching back to either plane levels the camera. **Return to focus**
+restores the original orbit or sky heading at the current zoom after a free
+turn, a turn toward the bulge or a 180° reversal.
 
 ## Deep-space object forms
 

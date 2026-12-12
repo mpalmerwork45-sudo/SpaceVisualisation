@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { checkCatalogueModels } from './catalogue-render-check.mjs';
 import { checkSurveySky } from './survey-render-check.mjs';
+import { checkNavigation } from './navigation-check.mjs';
 
 // Run against a Vite dev server: AUDIT_URL=http://127.0.0.1:5179 npm run test:browser
 // CHROME_PATH can use an installed browser instead of Playwright's Chromium.
@@ -69,6 +70,7 @@ try {
       checks.push(message);
     };
     window.click = id => document.getElementById(id).click();
+    window.navigate = mode => document.querySelector(`[data-navigation="${mode}"]`).click();
     window.search = text => {
       const input = document.getElementById('search-input');
       input.value = text; input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -92,20 +94,32 @@ try {
     };
   });
 
+  await page.evaluate(() => {
+    check(engine.navigationMode === 'galactic' && document.querySelector('[data-navigation="galactic"]').ariaPressed === 'true',
+      'Galactic altitude and azimuth are selected at startup');
+    const identity = new THREE.Quaternion();
+    check([engine.milkyWay.mesh, engine.starField.points].every(object => object.quaternion.angleTo(identity) < 1e-8),
+      'both backgrounds share the Galactic frame at startup');
+    check(engine.camera.getWorldDirection(new THREE.Vector3()).x > .999999 && engine.cameraRadius < .0004,
+      'startup looks at the Galactic centre through the close Solar System');
+  });
+  await checkNavigation(page);
   results.surveySky = await checkSurveySky(page, output);
 
   results.frame = await page.evaluate(() => {
     click('btn-view-sol'); snap();
     check(engine.cameraRadius > .0002 && engine.cameraRadius < .0004 && engine.viewMode === 'linear','1: Solar System reset starts at planetary zoom');
     const direction = engine.camera.getWorldDirection(new THREE.Vector3());
-    const centre = new THREE.Vector3(1,0,0).applyQuaternion(coords.galacticFrameQuaternion('ecliptic'));
+    const centre = new THREE.Vector3(1,0,0);
     check(direction.angleTo(centre) < 1e-6,'1: Solar System opening looks toward the Galactic centre');
     engine.focusPlanet('earth'); snap();
+    check(engine.navigationMode === 'galactic', 'inspecting Earth preserves Galactic navigation');
+    navigate('ecliptic');
     const before = engine.solSystemRenderer.planetsMap.get('earth').mesh.getWorldPosition(new THREE.Vector3());
     const focus = engine.cameraTarget.clone();
     const radius = engine.cameraRadius, fov = engine.cameraFov;
     const rotation = coords.frameRotation('ecliptic','galactic');
-    engine.setPlaneAlignment('galactic');
+    navigate('galactic');
     const after = engine.solSystemRenderer.planetsMap.get('earth').mesh.getWorldPosition(new THREE.Vector3());
     const errorAU = after.distanceTo(before.applyQuaternion(rotation))*63241.077;
     check(errorAU < 1e-9,'1: planets transform with the selected frame');
@@ -167,7 +181,7 @@ try {
   results.selectionAndFilters = await page.evaluate(() => {
     click('btn-view-sol');
     document.querySelector('[data-class="G"]').click();
-    click('btn-mode-log'); click('btn-plane-align');
+    click('btn-mode-log'); navigate('ecliptic');
     check([...engine.starRenderer.starsMap.values()].every(node => node.data.spectral.startsWith('G')),'4: mode and frame rebuilds retain G filter');
     search('Sirius');
     check(engine.spectralFilter === 'ALL' && engine.starRenderer.starsMap.has('sirius_a'),'4: search reveals a filtered-out catalogue star and synchronizes the filter');
@@ -176,7 +190,7 @@ try {
     check(engine.starRenderer.starsMap.size === catalogue.filter(star => /^[LTY]/.test(star.spectral)).length,'4: brown-dwarf filter includes L, T and Y');
     document.querySelector('[data-class="ALL"]').click();
     click('btn-mode-real'); snap(); search('Sirius');
-    click('btn-mode-log'); click('btn-plane-align'); click('btn-fly-focus');
+    click('btn-mode-log'); navigate('galactic'); click('btn-fly-focus');
     const miss = engine.targetCameraTarget.distanceTo(engine.resolveSelection('star','sirius_a').position);
     check(miss < 1e-10,'2: modal Center resolves the current coordinates after mode and frame changes');
     const input = document.getElementById('search-input');
@@ -268,12 +282,14 @@ try {
 
   results.stateAndKeyboard = await page.evaluate(() => {
     click('btn-mode-real'); snap();
+    navigate('ecliptic');
     const earth = engine.resolveSelection('planet','earth');
     engine.onSelectObject(earth);
     click('btn-inspect-planet');
     check(engine.viewMode === 'linear' && document.getElementById('btn-mode-easy').classList.contains('active'),'8: modal planet inspection synchronizes the active view mode');
     check(document.getElementById('chk-rings').checked === engine.gridRenderer.ringsVisible,'8: modal planet inspection synchronizes distance rings');
-    check(document.getElementById('btn-plane-align').textContent.includes('Ecliptic'),'8: modal planet inspection synchronizes coordinate frame');
+    check(engine.navigationMode === 'ecliptic' && document.querySelector('[data-navigation="ecliptic"]').ariaPressed === 'true',
+      '8: modal planet inspection retains the selected Ecliptic frame');
     document.getElementById('orientation-options').open = true;
     const slider = document.getElementById('view-fov');
     slider.focus(); const yaw = engine.targetCameraTheta;
@@ -336,13 +352,13 @@ try {
     click('btn-close-modal');
 
     click('btn-mode-log');
-    if (e.planeAlignment !== 'galactic') click('btn-plane-align');
+    navigate('galactic');
     const update = e.starRenderer.updateStars;
     const geometry = e.starRenderer.points.geometry;
     let rebuilds = 0;
     e.starRenderer.updateStars = function(...args) { rebuilds++; return update.apply(this, args); };
     click('btn-view-sol'); snap();
-    check(rebuilds === 1, 'the Solar System preset rebuilds the catalogue only once when mode and frame both change');
+    check(rebuilds === 1 && e.planeAlignment === 'galactic', 'the Solar System preset rebuilds the catalogue once and keeps the selected plane');
     click('btn-view-sol'); snap();
     e.starRenderer.updateStars = update;
     check(rebuilds === 1, 'repeating the preset reuses the prepared scene');

@@ -66,6 +66,10 @@ html, body {
   pointer-events: none;
 }
 
+#labels-container > * {
+  touch-action: none;
+}
+
 #labels-container {
   position: absolute;
   top: 0;
@@ -111,10 +115,8 @@ canvas {
 .galaxy-sources p { margin: 5px 0; }
 .galaxy-sources a { color: #b5d9ed; }
 
-.view-angle-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #a0b0d020; flex-wrap: wrap; color: #9cafc5; font-size: 10px; }
-.view-angle-controls input { width: 110px; accent-color: #87bacd; }
+.view-angle-controls input { accent-color: #87bacd; }
 .view-angle-controls output { min-width: 40px; color: #dce8ef; font-variant-numeric: tabular-nums; }
-.view-angle-controls label { margin-left: 8px; }
 .sound-controls { display: flex; align-items: center; gap: 14px; padding: 5px 10px; border-left: 1px solid #405066; color: #9cafc5; }
 .sound-controls[hidden] { display: none; }
 .sound-controls label { display: flex; align-items: center; gap: 6px; font-size: 10px; }
@@ -249,88 +251,104 @@ canvas {
   text-shadow: 0 0 8px rgba(0, 229, 255, 0.8);
 }
 
-/* NAVBAR */
+/* Camera and map controls stay reachable over object details. */
+.top-controls {
+  position: absolute;
+  inset: 14px 16px auto;
+  z-index: 30;
+}
+.navbar, .exploration-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.navbar, .navigation-modes, .nav-controls, .orientation-body, .axis-hud-panel, .search-box {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  backdrop-filter: blur(16px);
+}
 .navbar {
   position: relative;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 20px;
-  background: var(--panel-bg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 15px rgba(0, 229, 255, 0.1);
+  padding: 8px 12px;
 }
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.logo-icon {
-  font-size: 24px;
-  filter: drop-shadow(0 0 8px var(--primary-glow));
-}
-
+.brand { display: flex; align-items: center; gap: 10px; }
+.logo-icon { font-size: 22px; }
 .brand-text h1 {
   font-family: 'Outfit', sans-serif;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  background: linear-gradient(135deg, #ffffff, var(--primary-glow));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
 }
-
 .brand-text .subtext {
-  font-size: 11px;
   color: var(--text-muted);
-  letter-spacing: 0.5px;
-}
-
-.nav-controls {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-@media (max-width: 1600px) {
-  .navbar {
-    align-items: flex-start;
-  }
-
-  .nav-controls {
-    flex: 1 1 0;
-    min-width: 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 6px;
-  }
-
-  .control-group {
-    flex-wrap: wrap;
-  }
-}
-
-.control-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(255, 255, 255, 0.03);
-  padding: 4px 8px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.group-label {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.navigation-modes {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  margin-left: auto;
+  border-color: #879eb840;
+  background: #070d17;
+  border-radius: 10px;
+}
+.navigation-modes button {
+  background: transparent;
+  border-color: transparent;
+  color: #aec0d5;
+}
+.navigation-modes button.active {
+  background: #103042;
+  border-color: #32718a;
+  color: #a7eeff;
+  box-shadow: none;
+}
+.navigation-options > summary, .axis-hud-title {
+  padding: 9px 12px;
+  font: 500 12px 'Inter', sans-serif;
+  cursor: pointer;
+  color: #c4d7e8;
+  white-space: nowrap;
+}
+.navigation-options > summary {
+  border: 1px solid #71859b50;
+  border-radius: 8px;
+}
+details[open] > summary, summary:hover { color: var(--primary-glow); }
+.navbar:has(.navigation-options[open]) { z-index: 5; }
+.nav-controls, .orientation-body {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(468px, 100%);
+  max-height: calc(100dvh - 158px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  box-shadow: 0 10px 40px #0009;
+  background: rgba(9, 16, 28, 0.97);
+}
+.control-group, .axis-btn-row, .view-angle-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.control-group + .control-group {
+  border-top: 1px solid #879eb831;
+  padding-top: 14px;
+  margin-top: 14px;
+}
+.group-label {
+  flex-basis: 100%;
+  font-size: 12px;
   color: var(--text-muted);
   font-weight: 500;
-  margin-right: 4px;
 }
+.toggles-group { gap: 12px; }
 
 /* BUTTONS */
 button {
@@ -368,9 +386,7 @@ button.active {
   font-size: 12px;
 }
 
-.toggle-switch input {
-  display: none;
-}
+.toggle-switch:has(input:disabled) { opacity: 0.5; cursor: default; }
 
 .slider {
   width: 30px;
@@ -492,63 +508,45 @@ button.active {
   text-align: center;
 }
 
-/* SINGLE AXIS TILT HUD PANEL */
+/* Altitude and azimuth */
+.exploration-toolbar { margin-top: 8px; align-items: flex-start; }
+#btn-return-focus {
+  margin-left: auto;
+  white-space: nowrap;
+  pointer-events: auto;
+  color: #b1efff;
+  background: #0c2332;
+  border-color: #32718a;
+  padding: 9px 12px;
+}
 .axis-hud-panel {
   position: relative;
+  max-width: 100%;
   min-width: 0;
-  background: var(--panel-bg);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  padding: 10px 14px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  flex-shrink: 0;
 }
-
 .axis-hud-title {
-  font-family: 'Outfit', sans-serif;
-  font-size: 11px;
-  font-weight: 700;
   color: var(--primary-glow);
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
 }
-
-.axis-btn-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.axis-label {
-  font-size: 10px;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.btn-axis {
-  padding: 4px 8px;
-  font-size: 11px;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(0, 229, 255, 0.2);
-}
-
-.btn-axis:hover {
-  background: rgba(0, 229, 255, 0.25);
-  border-color: var(--primary-glow);
-}
-
-.btn-axis-reset {
-  background: rgba(124, 77, 255, 0.2);
-  border-color: var(--accent-purple);
-}
-
 .axis-telemetry-readout {
-  font-size: 10px;
-  font-family: monospace;
-  color: #a0b5d0;
-  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  color: #c2d9e9;
+  white-space: pre;
+  margin-left: 10px;
 }
+.orientation-body {
+  width: min(400px, calc(100vw - 34px));
+  max-height: calc(100dvh - 190px);
+  font-size: 12px;
+  line-height: 1.55;
+  color: #b8cbdf;
+}
+.axis-btn-row { margin-top: 10px; }
+.axis-label, .view-angle-controls > span { min-width: 70px; color: var(--text-muted); }
+.btn-axis { font-size: 12px; padding: 6px 9px; }
+.view-angle-controls { margin-top: 10px; }
+.view-angle-controls label { margin-left: 0; }
+.view-angle-controls input { flex: 1; min-width: 70px; }
 
 /* SPECTRAL FILTER BAR */
 .spectral-filter-bar {
@@ -629,21 +627,28 @@ button.active {
 /* DETAIL MODAL */
 .detail-modal {
   position: absolute;
-  top: 16px;
+  top: 126px;
   right: 16px;
-  width: min(380px, calc(100% - 32px));
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  width: clamp(260px, 29vw, 380px);
+  max-height: calc(100dvh - 204px);
+  display: flex;
+  flex-direction: column;
   z-index: 20;
   background: var(--panel-bg);
   backdrop-filter: blur(20px);
   border: 1px solid var(--panel-border);
   border-radius: 16px;
-  padding: 20px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
   animation: slideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+#modal-content {
+  padding: 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.planet-nav:not([hidden]) ~ .detail-modal { max-height: calc(100dvh - 328px); }
 
 @keyframes slideIn {
   from { opacity: 0; }
@@ -652,10 +657,10 @@ button.active {
 
 .btn-close {
   position: absolute;
-  top: 14px;
-  right: 14px;
-  background: transparent;
-  border: none;
+  top: 8px;
+  right: 10px;
+  background: #101a29;
+  padding: 1px 8px;
   font-size: 20px;
   color: var(--text-muted);
   cursor: pointer;
@@ -663,6 +668,7 @@ button.active {
 
 .modal-header {
   margin-bottom: 16px;
+  padding-right: 35px;
 }
 
 .modal-type-badge {
@@ -696,6 +702,8 @@ button.active {
 }
 
 .stat-box {
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: rgba(255, 255, 255, 0.03);
   padding: 8px 12px;
   border-radius: 8px;
@@ -748,48 +756,36 @@ button.active {
   display: none !important;
 }
 
-/* The top layout follows content height; no overlapping fixed offsets. */
-.top-controls { position: absolute; inset: 16px 16px auto; }
-.top-controls:has(.simulation-controls:focus-within) { z-index: 21; }
-.navbar { gap: 16px; align-items: flex-start; }
-.brand { flex-shrink: 0; }
-.navigation-options { min-width: 0; flex: 1; pointer-events: auto; }
-.navigation-options > summary { width: fit-content; margin-left: auto; padding: 7px 12px; border: 1px solid #71859b50; border-radius: 8px; font-size: 12px; cursor: pointer; }
-.navigation-options[open] > summary { margin-bottom: 8px; }
-.nav-controls { flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-height: 36dvh; overflow-y: auto; overscroll-behavior: contain; }
-.control-group { flex-wrap: wrap; max-width: 100%; }
-.exploration-toolbar { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; }
-.axis-hud-panel { flex: 0 1 720px; max-width: 100%; padding: 10px 14px; }
-.axis-hud-panel > summary { cursor: pointer; }
-.axis-hud-panel[open] > summary { margin-bottom: 10px; }
-.axis-telemetry-readout { margin-top: 8px; }
 .spectral-filter-bar { max-width: calc(100% - 32px); overflow-x: auto; white-space: nowrap; }
 .spectral-filter-bar > * { flex-shrink: 0; }
 .toggle-switch { position: relative; }
-.toggle-switch input { display: block; position: absolute; opacity: 0; width: 30px; height: 20px; }
+.toggle-switch input { display: block; position: absolute; opacity: 0; width: 30px; height: 20px; cursor: pointer; }
 .toggle-switch:focus-within .slider { outline: 2px solid #e0e6ed; outline-offset: 3px; }
 button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid #c7dfef; outline-offset: 3px; }
+[hidden] { display: none !important; }
 
 @media (max-width: 700px) {
   .top-controls { inset: 8px 8px auto; }
-  .navbar { padding: 10px; gap: 8px; flex-wrap: wrap; }
-  .brand-text h1 { font-size: 13px; letter-spacing: 0.04em; }
+  .navbar { padding: 7px; gap: 7px; flex-wrap: wrap; }
+  .brand-text h1 { font-size: 12px; letter-spacing: 0.04em; }
   .brand-text .subtext { display: none; }
-  .brand { gap: 6px; }
-  .logo-icon { font-size: 18px; }
-  .navigation-options { flex: 1 1 115px; }
-  .navigation-options[open] { flex-basis: 100%; }
-  .navigation-options > summary { padding: 6px 8px; font-size: 11px; }
-  .nav-controls { justify-content: flex-start; max-height: 32dvh; }
-  .control-group { width: 100%; padding: 6px; }
-  .group-label { flex-basis: 100%; }
-  .toggles-group { gap: 10px; }
-  .exploration-toolbar { flex-direction: column; gap: 8px; margin-top: 8px; }
+  .brand { gap: 4px; }
+  .logo-icon { display: none; }
+  .navigation-options > summary { padding: 7px 6px; font-size: 11px; }
+  .navigation-modes { order: 3; flex-basis: 100%; }
+  .navigation-modes button { flex: 1; }
+  .nav-controls { padding: 12px; }
+  .nav-controls, .orientation-body { max-height: max(96px, calc(100dvh - 218px)); }
+  .exploration-toolbar { flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .search-container { width: 100%; }
-  .axis-hud-panel { flex: auto; width: 100%; max-height: 26dvh; overflow-y: auto; }
+  .axis-hud-panel { flex: 1; }
+  .axis-hud-title { padding: 8px; font-size: 11px; text-align: center; }
+  .axis-telemetry-readout { margin-left: 6px; }
+  .orientation-body { width: calc(100vw - 18px); padding: 12px; }
+  #btn-return-focus { padding: 8px; font-size: 11px; }
+  #btn-return-focus:not([hidden]) + .axis-hud-panel summary span:first-child { display: none; }
   .axis-label { flex-basis: 100%; }
   .axis-btn-row { gap: 5px; }
-  .axis-telemetry-readout { line-height: 1.6; }
   .sound-controls { flex-wrap: wrap; border: 0; padding: 0; }
   .spectral-filter-bar { bottom: 8px; max-width: calc(100% - 16px); padding: 8px; gap: 4px; }
   .filter-title { display: none; }
@@ -797,8 +793,29 @@ button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px 
   .planet-nav { bottom: 60px; width: calc(100% - 16px); }
   .planet-nav-heading { gap: 10px; }
   .planet-stop { min-height: 44px; }
-  .detail-modal { top: 8px; right: 8px; width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: 20px 16px; }
+  .detail-modal { top: auto; bottom: 60px; right: 8px; width: calc(100% - 16px); max-height: 25dvh; }
+  .planet-nav:not([hidden]) ~ .detail-modal { bottom: 140px; max-height: max(82px, calc(50dvh - 36vw - 140px)); }
+  #modal-content { padding: 12px; }
+  .planet-nav { padding: 5px; }
+  .planet-nav-heading { margin-bottom: 3px; white-space: nowrap; }
+  .planet-nav-heading small { display: none; }
+  .planet-stop { padding: 3px; gap: 3px; }
+  .planet-stop small { display: none; }
   .modal-grid { gap: 6px; }
   .stat-box { padding: 8px; overflow-wrap: anywhere; }
   .sky-credit { bottom: 185px; font-size: 9px; max-width: calc(100% - 16px); }
+}
+
+@media (max-height: 640px) and (min-width: 701px) {
+  .top-controls { inset: 6px 8px auto; }
+  .navbar { padding: 4px 8px; }
+  .brand-text .subtext { display: none; }
+  .exploration-toolbar { margin-top: 4px; }
+  .planet-nav { bottom: 43px; padding: 4px; }
+  .planet-nav-heading { margin: 0 8px 2px; }
+  .planet-stop { padding: 2px; }
+  .planet-stop small, .planet-swatch { display: none; }
+  .spectral-filter-bar { bottom: 4px; padding: 4px; }
+  .detail-modal { top: 102px; max-height: calc(100dvh - 154px); }
+  .planet-nav:not([hidden]) ~ .detail-modal { max-height: calc(100dvh - 202px); }
 }

@@ -147,7 +147,7 @@ export function viewDirectionToOrbitAngles(direction: THREE.Vector3): { theta: n
 
   const radial = view.negate();
   const theta = (Math.atan2(radial.z, radial.x) + Math.PI * 2) % (Math.PI * 2);
-  const phi = Math.acos(THREE.MathUtils.clamp(radial.y, -1, 1));
+  const phi = Math.atan2(Math.hypot(radial.x, radial.z), radial.y);
   return { theta, phi };
 }
 
