@@ -635,13 +635,19 @@ try {
   });
 
   results.layout = [];
-  for (const width of [1920,1280,768,390,320]) {
-    await page.setViewportSize({width,height:width < 700 ? 844 : 800});
+  for (const [width, height] of [[1920,1080], [1280,800], [768,800], [844,390], [390,844], [320,568]]) {
+    await page.setViewportSize({width,height});
     const dimensions = await page.evaluate(() => {
       click('btn-view-sol'); snap();
       const navigation = document.getElementById('navigation-options');
       const orientation = document.getElementById('orientation-options');
-      navigation.open = innerWidth >= 1600; orientation.open = innerWidth >= 1600;
+      navigation.open = false; orientation.open = false;
+      snap();
+      const labels = [...document.querySelectorAll('#labels-container > button:not([hidden])')].map(el => el.getBoundingClientRect());
+      check(labels.length > 0 && labels.every((a, i) => a.left >= 0 && a.top >= 0 &&
+        a.right <= innerWidth && a.bottom <= innerHeight &&
+        labels.every((b, j) => i === j || a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom)),
+        `Solar System labels fit without collisions on ${innerWidth} × ${innerHeight}`);
       const selectors = ['.navbar','.search-container','.axis-hud-panel','.spectral-filter-bar','.planet-nav'];
       const boxes = selectors.map(selector => {
         const rect = document.querySelector(selector).getBoundingClientRect();
@@ -650,14 +656,28 @@ try {
       });
       check(boxes[0].bottom <= boxes[1].top && boxes[0].bottom <= boxes[2].top,'6: navigation, search and orientation controls do not overlap');
       check(document.querySelector('.top-controls').getBoundingClientRect().bottom < innerHeight*.55,'6: collapsed controls leave the sky usable');
-      navigation.open = true; orientation.open = true;
-      const openHeight = document.querySelector('.top-controls').getBoundingClientRect().bottom;
-      check(openHeight < innerHeight-140,'6: expanded mobile controls stay accessible above bottom navigation');
-      check(navigation.querySelector('.nav-controls').scrollHeight >= navigation.querySelector('.nav-controls').clientHeight,'6: long control groups support scrolling');
+      const panels = [navigation.querySelector('.nav-controls'), orientation.querySelector('.orientation-body')];
+      let openHeight = 0;
+      for (const panel of panels) {
+        panel.parentElement.open = true;
+        const rect = panel.getBoundingClientRect();
+        openHeight = Math.max(rect.bottom, openHeight);
+        check(rect.height > 0 && rect.bottom <= innerHeight && rect.left >= -0.5 && rect.right <= innerWidth + .5 &&
+          panel.scrollWidth <= panel.clientWidth + 1 && getComputedStyle(panel).overflowY === 'auto',
+          `6: ${panel.className} fits and scrolls at ${innerWidth} × ${innerHeight}`);
+      }
       navigation.open = false; orientation.open = false;
-      search('Earth');
+      search('Earth'); snap();
       const modal = document.getElementById('detail-modal').getBoundingClientRect();
       check(modal.left >= 0 && modal.right <= innerWidth && modal.bottom <= innerHeight,'6: detail panel fits the viewport and scrolls vertically');
+      const reachable = selector => {
+        const el = document.querySelector(selector), rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2));
+      };
+      check(reachable('#btn-close-modal') && reachable('#navigation-options > summary') &&
+        reachable('#orientation-options > summary') && reachable('#btn-orbit-date') &&
+        document.elementFromPoint(innerWidth/2, innerHeight/2) === engine.renderer.domElement,
+        `object details leave the target and controls reachable at ${innerWidth} × ${innerHeight}`);
       click('btn-close-modal'); click('btn-view-sol'); snap();
       return {width:innerWidth,boxes,expandedHeight:openHeight};
     });

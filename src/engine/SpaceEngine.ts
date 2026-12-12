@@ -334,6 +334,7 @@ export class SpaceEngine {
   }
 
   public setObservationMode(mode: 'darkAdaptedEye' | 'enhancedOptical') {
+    const skyVisibilityChanged = mode !== this.observationMode && this.viewMode === 'realistic';
     if (mode !== this.observationMode) this.eyeGain = 1;
     this.observationMode = mode;
     this.renderer.toneMappingExposure = mode === 'enhancedOptical' ? ENHANCED_EXPOSURE : EYE_EXPOSURE * this.eyeGain;
@@ -341,6 +342,7 @@ export class SpaceEngine {
     this.milkyWay.setObservationMode(mode);
     this.starField.setObservationMode(mode);
     this.starRenderer.setObservationMode(mode);
+    if (skyVisibilityChanged) this.constellationRenderer.updateConstellations(this.starRenderer, this.viewMode, this.planeAlignment);
     this.onStateChange?.();
   }
 

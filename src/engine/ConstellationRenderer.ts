@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONSTELLATIONS, ConstellationData } from '../data/constellations';
+import { CONSTELLATIONS } from '../data/constellations';
 import { StarRenderer, PlaneAlignment } from './StarRenderer';
 import { ViewMode } from '../utils/coordinates';
 
@@ -34,12 +34,15 @@ export class ConstellationRenderer {
 
     CONSTELLATIONS.forEach((constellation) => {
       const positions: number[] = [];
+      const endpoints = new Set<THREE.Vector3>();
 
       constellation.lines.forEach(([idA, idB]) => {
         const starA = starRenderer.starsMap.get(idA);
         const starB = starRenderer.starsMap.get(idB);
 
-        if (starA && starB) {
+        if (starA?.visible && starB?.visible) {
+          endpoints.add(starA.position);
+          endpoints.add(starB.position);
           positions.push(starA.position.x, starA.position.y, starA.position.z);
           positions.push(starB.position.x, starB.position.y, starB.position.z);
         }
@@ -64,7 +67,10 @@ export class ConstellationRenderer {
 
         const lineSegments = new THREE.LineSegments(geometry, material);
         lineSegments.renderOrder = 999; // Render on top of scene
-        lineSegments.userData = { constellationData: constellation, type: 'constellation' };
+        const centroid = new THREE.Vector3();
+        endpoints.forEach(point => centroid.add(point));
+        centroid.divideScalar(endpoints.size);
+        lineSegments.userData = { constellationData: constellation, type: 'constellation', centroid };
         this.group.add(lineSegments);
       }
     });

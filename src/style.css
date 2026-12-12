@@ -68,6 +68,9 @@ html, body {
 
 #labels-container > * {
   touch-action: none;
+  width: max-content;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
 }
 
 #labels-container {
@@ -129,7 +132,7 @@ canvas {
   left: 50%;
   transform: translateX(-50%);
   width: min(850px, calc(100% - 32px));
-  padding: 12px 16px;
+  padding: 8px 12px;
   border: 1px solid rgba(181, 199, 218, 0.18);
   border-radius: 14px;
   background: rgba(7, 12, 21, 0.9);
@@ -137,7 +140,7 @@ canvas {
   pointer-events: auto;
 }
 
-.planet-nav-heading { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+.planet-nav-heading { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
 .planet-nav-heading > span { font-size: 10px; letter-spacing: 0.18em; color: #bccbda; }
 .planet-nav-heading small { font-size: 10px; color: #8193a6; }
 #btn-orbit-date { color: #bccbda; font: inherit; font-size: 10px; font-variant-numeric: tabular-nums; background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -160,8 +163,8 @@ canvas {
 .planet-model-note { color: #8193a6; font-size: 11px; line-height: 1.7; margin: 20px 0; }
 .secondary-action { background: transparent !important; color: #c7d2e0 !important; border: 1px solid #405066 !important; margin-top: 8px; }
 @media (max-width: 700px) {
-  .planet-nav { padding: 8px; }
-  .planet-nav-heading small { font-size: 8px; }
+  .planet-label { min-width: 0; padding: 4px 7px; }
+  .planet-label small, .star-label[data-id="sol"] small { display: none; }
   .planet-stop { min-width: 57px; }
 }
 
@@ -484,7 +487,7 @@ button.active {
   transition: background 0.15s ease;
 }
 
-.search-item:hover, .search-item:focus-visible {
+.search-item:hover, .search-item:focus-visible, .search-item[aria-selected="true"] {
   background: rgba(0, 229, 255, 0.15);
 }
 
@@ -584,6 +587,9 @@ button.active {
 
 /* TOOLTIP */
 .tooltip {
+  width: max-content;
+  max-width: min(360px, calc(100% - 12px));
+  overflow-wrap: anywhere;
   position: absolute;
   pointer-events: none;
   background: rgba(5, 10, 25, 0.92);
@@ -794,7 +800,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px 
   .planet-nav-heading { gap: 10px; }
   .planet-stop { min-height: 44px; }
   .detail-modal { top: auto; bottom: 60px; right: 8px; width: calc(100% - 16px); max-height: 25dvh; }
-  .planet-nav:not([hidden]) ~ .detail-modal { bottom: 140px; max-height: max(82px, calc(50dvh - 36vw - 140px)); }
+  .planet-nav:not([hidden]) ~ .detail-modal { bottom: 148px; max-height: max(82px, calc(50dvh - 30vw - 148px)); }
   #modal-content { padding: 12px; }
   .planet-nav { padding: 5px; }
   .planet-nav-heading { margin-bottom: 3px; white-space: nowrap; }

@@ -2,9 +2,7 @@ import { SpaceEngine, NavigationMode, ObjectSelection, SelectedObjectType } from
 import { PLANET_EPHEMERIS, LY_PER_AU } from '../utils/ephemeris';
 import { getSpectralCssColor } from '../utils/coordinates';
 import { AudioEngine } from './AudioEngine';
-import { StarLabelOverlay } from './StarLabelOverlay';
-import { ConstellationLabelOverlay } from './ConstellationLabelOverlay';
-import { PlanetLabelOverlay } from './PlanetLabelOverlay';
+import { LabelOverlay } from './LabelOverlay';
 import { PLANET_APPEARANCE } from '../data/planetAppearance';
 import { Vector3 } from 'three';
 import { matchesSpectralFilter } from '../engine/StarRenderer';
@@ -22,9 +20,7 @@ export class UIManager {
   private engine: SpaceEngine;
   private audioEngine: AudioEngine;
   private uiContainer: HTMLElement;
-  public labelOverlay: StarLabelOverlay;
-  public constellationLabelOverlay: ConstellationLabelOverlay;
-  public planetLabelOverlay: PlanetLabelOverlay;
+  private labelOverlay: LabelOverlay;
 
   private tooltipElem!: HTMLElement;
   private modalElem!: HTMLElement;
@@ -40,21 +36,17 @@ export class UIManager {
     this.createUIOverlay();
 
     const labelsContainer = document.getElementById('labels-container')!;
-    this.labelOverlay = new StarLabelOverlay(engine, labelsContainer);
-    this.constellationLabelOverlay = new ConstellationLabelOverlay(engine, labelsContainer);
-    this.planetLabelOverlay = new PlanetLabelOverlay(engine, labelsContainer, id => this.selectAndFocus('planet', id));
+    this.labelOverlay = new LabelOverlay(engine, labelsContainer, (type, id) => this.selectAndFocus(type, id));
 
     this.bindEngineCallbacks();
     this.engine.onStateChange = () => this.syncEngineControls();
     this.syncEngineControls();
 
     this.engine.onRenderFrame = () => {
-      this.labelOverlay.updateLabels();
-      this.constellationLabelOverlay.updateLabels();
-      this.planetLabelOverlay.updateLabels();
       document.getElementById('planet-nav')!.hidden = !this.engine.solSystemRenderer.group.visible;
       this.updateOrientationTelemetry();
       if (this.engine.simulationPlaying) this.updateSimulationReadout();
+      this.labelOverlay.updateLabels();
     };
   }
 
@@ -133,7 +125,13 @@ export class UIManager {
               <span class="toggle-label">Star Labels</span>
             </label>
 
-            <label class="toggle-switch" title="Toggle 3D Constellation Line Networks and Constellation Name Badges (Default OFF)">
+            <label class="toggle-switch">
+              <input type="checkbox" id="chk-planet-labels" checked>
+              <span class="slider"></span>
+              <span class="toggle-label">Planet labels</span>
+            </label>
+
+            <label class="toggle-switch" title="Show lines between visible stars and label their constellations">
               <input type="checkbox" id="chk-constellations">
               <span class="slider"></span>
               <span class="toggle-label">Constellations</span>
@@ -182,8 +180,8 @@ export class UIManager {
       <div class="search-container">
         <div class="search-box">
           <span class="search-icon">🔍</span>
-          <input type="text" id="search-input" aria-label="Search celestial objects" placeholder="Search the sky (Mars, Milky Way, Coalsack…) [/]" autocomplete="off" />
-          <div id="search-results" class="search-results hidden"></div>
+          <input type="text" id="search-input" aria-label="Search celestial objects" role="combobox" aria-controls="search-results" aria-autocomplete="list" aria-expanded="false" placeholder="Search planets, stars, galaxies…  [/]" autocomplete="off" />
+          <div id="search-results" role="listbox" aria-label="Matching objects" class="search-results hidden"></div>
         </div>
       </div>
 
@@ -335,6 +333,7 @@ export class UIManager {
     rings.checked = this.engine.gridRenderer.ringsVisible;
     rings.disabled = sky;
     (document.getElementById('chk-planet-orbits') as HTMLInputElement).checked = this.engine.solSystemRenderer.orbitsVisible;
+    (document.getElementById('chk-constellations') as HTMLInputElement).checked = this.engine.constellationRenderer.group.visible;
     document.querySelectorAll<HTMLElement>('.btn-spectral').forEach(button => mark(button, button.dataset.class === this.engine.spectralFilter));
     document.querySelectorAll<HTMLElement>('[data-planet]').forEach(button => mark(button, button.dataset.planet === this.engine.focusedPlanetId));
     this.updateOrientationTelemetry();
@@ -417,11 +416,27 @@ export class UIManager {
 
     // KEYBOARD SHORTCUTS FOR AXIS TILT AND SEARCH FOCUS
     window.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
       if (document.activeElement === this.searchInput) {
-        if (e.key === 'Enter') {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          this.moveSearchSelection(e.key === 'ArrowDown' ? 1 : -1);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
           this.selectTopSearchMatch();
         } else if (e.key === 'Escape') {
-          this.searchResultsElem.classList.add('hidden');
+          this.dismissSearch();
+          this.searchInput.blur();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        const open = document.querySelector<HTMLDetailsElement>('details[name="camera-panel"][open]');
+        if (open) {
+          open.open = false;
+          open.querySelector('summary')!.focus();
+        } else {
+          this.modalElem.classList.add('hidden');
         }
         return;
       }
@@ -462,22 +477,13 @@ export class UIManager {
 
     const chkStarLabels = document.getElementById('chk-star-labels') as HTMLInputElement;
     chkStarLabels.addEventListener('change', (e) => {
-      this.labelOverlay.setVisible((e.target as HTMLInputElement).checked);
+      this.labelOverlay.showStars = (e.target as HTMLInputElement).checked;
     });
+    const chkPlanetLabels = document.getElementById('chk-planet-labels') as HTMLInputElement;
+    chkPlanetLabels.addEventListener('change', () => { this.labelOverlay.showPlanets = chkPlanetLabels.checked; });
 
     const chkConstellations = document.getElementById('chk-constellations') as HTMLInputElement;
-    chkConstellations.addEventListener('change', (e) => {
-      const isChecked = (e.target as HTMLInputElement).checked;
-      this.engine.constellationRenderer.setVisible(isChecked);
-      this.constellationLabelOverlay.setVisible(isChecked);
-      if (isChecked) {
-        this.engine.constellationRenderer.updateConstellations(
-          this.engine.starRenderer,
-          this.engine.viewMode,
-          this.engine.planeAlignment
-        );
-      }
-    });
+    chkConstellations.addEventListener('change', () => this.engine.constellationRenderer.setVisible(chkConstellations.checked));
 
     const chkPlanetOrbits = document.getElementById('chk-planet-orbits') as HTMLInputElement;
     chkPlanetOrbits.addEventListener('change', (e) => {
@@ -559,12 +565,37 @@ export class UIManager {
     this.searchInput.addEventListener('input', () => {
       this.handleSearch(this.searchInput.value);
     });
-
-    document.addEventListener('click', (e) => {
-      if (!this.searchInput.contains(e.target as Node) && !this.searchResultsElem.contains(e.target as Node)) {
-        this.searchResultsElem.classList.add('hidden');
-      }
+    this.searchInput.addEventListener('focus', () => {
+      this.closeMenus();
+      this.handleSearch(this.searchInput.value);
     });
+    this.searchInput.addEventListener('blur', () => this.dismissSearch());
+    // Keep the input focused until the selected result's click has run.
+    this.searchResultsElem.addEventListener('mousedown', event => event.preventDefault());
+
+    document.addEventListener('pointerdown', event => {
+      if (event.target instanceof Element && !event.target.closest('details[name="camera-panel"], #btn-orbit-date')) this.closeMenus();
+    });
+  }
+
+  private closeMenus() {
+    document.querySelectorAll<HTMLDetailsElement>('details[name="camera-panel"][open]').forEach(menu => menu.open = false);
+  }
+
+  private dismissSearch() {
+    this.searchResultsElem.classList.add('hidden');
+    this.searchInput.removeAttribute('aria-activedescendant');
+    this.searchInput.setAttribute('aria-expanded', 'false');
+  }
+
+  private moveSearchSelection(delta: number) {
+    const options = [...this.searchResultsElem.querySelectorAll<HTMLElement>('.search-item')];
+    if (!options.length) return;
+    const active = options.findIndex(option => option.getAttribute('aria-selected') === 'true');
+    const index = active < 0 ? (delta > 0 ? 0 : options.length - 1) : (active + delta + options.length) % options.length;
+    options.forEach((option, i) => option.setAttribute('aria-selected', String(i === index)));
+    this.searchInput.setAttribute('aria-activedescendant', options[index].id);
+    options[index].scrollIntoView({ block: 'nearest' });
   }
 
   private async changeSkySource(mode: 'photo' | 'render') {
@@ -577,8 +608,8 @@ export class UIManager {
   }
 
   private handleSearch(query: string) {
+    this.dismissSearch();
     if (!query.trim()) {
-      this.searchResultsElem.classList.add('hidden');
       this.searchResultsElem.replaceChildren();
       return;
     }
@@ -587,9 +618,13 @@ export class UIManager {
     if (matches.length === 0) {
       this.searchResultsElem.innerHTML = '<div class="search-item-empty" role="status">No celestial objects found</div>';
     } else {
-      this.searchResultsElem.replaceChildren(...matches.map(match => {
+      this.searchResultsElem.replaceChildren(...matches.map((match, index) => {
         const button = document.createElement('button');
         button.type = 'button';
+        button.id = 'match-' + index;
+        button.setAttribute('role', 'option');
+        button.setAttribute('aria-selected', 'false');
+        button.tabIndex = -1;
         button.className = 'search-item';
         button.dataset.id = match.id;
         button.dataset.type = match.type;
@@ -608,19 +643,22 @@ export class UIManager {
           } else {
             this.selectAndFocus(match.type, match.id);
           }
-          this.searchResultsElem.classList.add('hidden');
+          this.dismissSearch();
           this.searchInput.value = '';
+          this.searchInput.blur();
         });
         return button;
       }));
     }
 
     this.searchResultsElem.classList.remove('hidden');
+    this.searchInput.setAttribute('aria-expanded', 'true');
   }
 
   private selectTopSearchMatch() {
     if (this.searchResultsElem.classList.contains('hidden') || !this.searchInput.value.trim()) return;
-    this.searchResultsElem.querySelector<HTMLButtonElement>('.search-item')?.click();
+    const selected = this.searchResultsElem.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    (selected ?? this.searchResultsElem.querySelector<HTMLButtonElement>('.search-item'))?.click();
   }
 
   private selectAndFocus(type: SelectedObjectType, id: string) {
@@ -628,6 +666,10 @@ export class UIManager {
     if (!selection) return;
     if (selection.type === 'star' && !matchesSpectralFilter(selection.data, this.engine.spectralFilter)) {
       this.engine.setSpectralFilter('ALL');
+    }
+    if (type === 'constellation') {
+      this.engine.setSpectralFilter('ALL');
+      this.engine.constellationRenderer.setVisible(true);
     }
     this.engine.focusObject(type, id);
     const current = this.engine.resolveSelection(type, id);
@@ -665,9 +707,12 @@ export class UIManager {
         </div>
       `;
 
-      this.tooltipElem.style.left = `${screenPos.x + 15}px`;
-      this.tooltipElem.style.top = `${screenPos.y + 15}px`;
       this.tooltipElem.classList.remove('hidden');
+      const place = (p: number, size: number, limit: number) =>
+        Math.max(6, p + size + 21 > limit ? p - size - 15 : p + 15);
+      const { offsetWidth, offsetHeight } = this.tooltipElem;
+      this.tooltipElem.style.left = place(screenPos.x, offsetWidth, innerWidth) + 'px';
+      this.tooltipElem.style.top = place(screenPos.y, offsetHeight, innerHeight) + 'px';
     };
 
     this.engine.onSelectObject = (selection) => {
@@ -678,6 +723,7 @@ export class UIManager {
   private showDetailModal(selection: ObjectSelection) {
     const { type, data, position } = selection;
     const content = document.getElementById('modal-content')!;
+    this.closeMenus();
     content.scrollTop = 0;
     this.tooltipElem.classList.add('hidden');
 
@@ -698,11 +744,14 @@ export class UIManager {
         </div>
         <p class="planet-model-note">
           ${appearance.surfaceCredit ? `Surface map from ${appearance.surfaceCredit}.` : 'Procedural surface detail.'}
-          Planet enlarged for visibility.<br>Drag to orbit. Scroll or pinch to zoom.
+          Planet enlarged for visibility. Scroll or pinch to zoom.
         </p>
         <div class="modal-actions"><button id="btn-inspect-planet" class="btn-action">Inspect ${data.name}</button><button id="btn-planet-home" class="btn-action secondary-action">Solar System</button></div>
       `;
-      document.getElementById('btn-inspect-planet')!.addEventListener('click', () => this.engine.focusPlanet(data.id));
+      document.getElementById('btn-inspect-planet')!.addEventListener('click', () => {
+        this.engine.focusPlanet(data.id);
+        this.modalElem.classList.add('hidden');
+      });
       document.getElementById('btn-planet-home')!.addEventListener('click', () => {
         this.engine.setPresetViewpoint('sol_center');
         this.modalElem.classList.add('hidden');
@@ -775,7 +824,10 @@ export class UIManager {
         ${notes}
         <div class="modal-actions"><button id="btn-fly-focus" class="btn-action">🎯 Center Camera View</button></div>
       `;
-      document.getElementById('btn-fly-focus')!.addEventListener('click', () => this.engine.focusObject(type, data.id));
+      document.getElementById('btn-fly-focus')!.addEventListener('click', () => {
+        this.engine.focusObject(type, data.id);
+        this.modalElem.classList.add('hidden');
+      });
     }
     this.modalElem.classList.remove('hidden');
   }

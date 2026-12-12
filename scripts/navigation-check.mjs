@@ -123,5 +123,44 @@ export async function checkNavigation(page) {
     click('btn-view-sol');
     snap();
   });
+
+  await page.keyboard.press('/');
+  await page.keyboard.type('Orion');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => {
+    check(document.querySelector('#modal-content h2').textContent.includes('Orion Nebula'),
+      'the keyboard can select a lower-ranked search result');
+    check(document.activeElement.id !== 'search-input' && document.getElementById('search-input').ariaExpanded === 'false',
+      'Enter releases camera shortcuts and dismisses search suggestions');
+    window.beforeArrow = engine.targetCameraTheta;
+  });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    check(beforeArrow !== engine.targetCameraTheta && document.getElementById('detail-modal').classList.contains('hidden'),
+      'Arrow keys resume navigation after search and Escape closes the details');
+    engine.setSpectralFilter('G');
+    click('btn-mode-real');
+    search('Orion'); snap();
+    check(engine.spectralFilter === 'ALL' && engine.constellationRenderer.group.visible &&
+      document.querySelector('#chk-constellations').checked && document.querySelector('.constellation-label[data-id="orion"]:not([hidden])'),
+      'searching for a constellation reveals its outline and synchronizes the filter');
+    const size = engine.constellationRenderer.group.children.length;
+    engine.setSpectralFilter('BD'); snap();
+    check(size > 0 && engine.constellationRenderer.group.children.length === 0 &&
+      !document.querySelector('.constellation-label:not([hidden])'), 'filtered line endpoints leave no orphan names');
+    engine.setSpectralFilter('ALL');
+    click('chk-constellations');
+    click('btn-close-modal');
+    click('btn-view-sol');
+    snap();
+    const earth = engine.resolveSelection('planet', 'earth');
+    engine.onHoverObject(earth, { x: innerWidth - 4, y: innerHeight - 2 });
+    const tip = document.getElementById('tooltip').getBoundingClientRect();
+    check(tip.width > 0 && tip.right <= innerWidth && tip.bottom <= innerHeight, 'edge hovers keep object facts visible');
+    engine.onHoverObject(null, { x: 0, y: 0 });
+  });
 }
 
