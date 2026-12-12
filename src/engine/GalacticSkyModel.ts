@@ -48,18 +48,42 @@ export const GALACTIC_DUST_GLSL = /* glsl */ `
   }
 `;
 
+/** Shared absorbing disc for unresolved stars and diffuse stellar light.
+ * Positions are heliocentric, in kpc. The returned value is visual optical
+ * depth per kpc before the local survey replaces the covered distance. */
+export const DISC_DUST_GLSL = /* glsl */ `
+  uniform sampler2D uGalacticArms;
+  const vec3 galacticCentre = vec3(${GALACTIC_CENTRE_KPC}, 0.0, 0.0);
+  float discEnvelope(float r) {
+    return smoothstep(1.7, 3.9, r) * (1.0 - smoothstep(14.0, 18.0, r));
+  }
+  float armClouds(vec2 disc, float height) {
+    return noise3(vec3(disc * 6.4 + 47.2, 4.1 * height));
+  }
+  float discDust(vec3 p, float radius, float solarDistance, vec4 arms, float outer, float clouds) {
+    float knots = noise3(p * vec3(2.3,11.0,2.3) + 31.0);
+    float density = exp(-radius / 4.5) * (0.55 + arms.r * 0.65) * (0.35 + knots * 1.5);
+    float fade = 1.0 - smoothstep(0.5, 0.85, abs(p.y));
+    float lane = arms.b * mix(1.0, 0.08 + 2.2 * smoothstep(0.28, 0.71, clouds), fade);
+    // Convert the modelled face-on dust column to an exponential layer.
+    density += smoothstep(dustFar, 2.0, solarDistance) * outer * exp(-radius / 8.0)
+             * (1.5 * lane) / 0.13;
+    return 1.8 * density * exp(-abs(p.y) / 0.065);
+  }
+`;
+
 export const GALACTIC_SKY_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vDirection;
   uniform vec3 uObserver;
-  uniform sampler2D uGalacticArms;
   ${GALACTIC_DUST_GLSL}
   ${LOCAL_DUST_GLSL}
+  ${DISC_DUST_GLSL}
   ${RADIATIVE_TRANSFER_GLSL}
   void main() {
     vec3 ray = normalize(vDirection);
     float rayWidth = max(length(dFdx(ray)), length(dFdy(ray)));
     vec3 colour = vec3(0.0), transmission = vec3(1.0);
-    vec3 centre = vec3(${GALACTIC_CENTRE_KPC}, 0.0, 0.0);
+    vec3 centre = galacticCentre;
     vec3 offset = uObserver - centre;
     float b = dot(offset, ray);
     vec3 closest = offset - b * ray;
@@ -124,37 +148,30 @@ export const GALACTIC_SKY_FRAGMENT_SHADER = /* glsl */ `
       float solarDistance = length(p);
       // Young stars populate spiral associations throughout the disc,
       // including the Local arm where the extinction comes from the survey.
-      float outer = smoothstep(1.7, 3.9, radius) * (1.0 - smoothstep(14.0, 18.0, radius));
+      float outer = discEnvelope(radius);
       float starFormingDisc = outer * exp(-radius / 4.8);
       // Resolve nested stellar associations and broken absorbing lanes inside
       // the larger arm envelopes. The texture coordinates are physical kpc.
       float young = arms.g;
       float gas = arms.a;
-      float lane = arms.b;
+      float complexDensity = 0.0;
       if (abs(height) < 0.85 && outer > 0.0) {
-        float complexDensity = noise3(vec3(disc * 6.4 + 47.2, 4.1 * height));
+        complexDensity = armClouds(disc, height);
         vec2 tilted = mat2(0.8,-0.6,0.6,0.8) * disc;
         float grain = noise3(vec3(tilted * 19.8 + 25.2, 10.4 * height));
         float association = 0.52 * complexDensity + 0.48 * grain;
         float fade = 1.0 - smoothstep(0.5, 0.85, abs(height));
         young *= mix(1.0, 0.38 + 1.5 * association * association + 0.46 * grain, fade);
         gas *= mix(1.0, 0.09 + 3.5 * smoothstep(0.5, 0.78, association), fade);
-        lane *= mix(1.0, 0.08 + 2.2 * smoothstep(0.28, 0.71, complexDensity), fade);
       }
       vec3 emissivity = vec3(1.0, 0.82, 0.60) * (bulge * 2.15 + thickDisc * 0.13)
                       + vec3(0.83, 0.87, 1.0) * thinDisc * (0.75 + arms.r * 0.65)
                       + vec3(1.0, 0.86, 0.69) * starFormingDisc * 0.42 * exp(-abs(height) / 0.31)
                       + vec3(0.47, 0.72, 1.0) * starFormingDisc * (8.2 * young) * exp(-abs(height) / 0.14)
                       + vec3(1.0, 0.15, 0.29) * starFormingDisc * (15.0 * gas) * exp(-abs(height) / 0.074);
-      float knots = noise3(p * vec3(2.3,11.0,2.3) + 31.0);
-      float dust = exp(-radius / 4.5) * exp(-abs(height) / 0.065)
-                 * (0.55 + arms.r * 0.65) * (0.35 + knots * 1.5);
-      // Convert the modelled face-on dust column to an exponential layer.
-      // The measured optical depth below replaces analytic dust on overlap.
-      dust += smoothstep(dustFar, 2.0, solarDistance) * outer * exp(-radius / 8.0)
-            * (1.5 * lane) * exp(-abs(height) / 0.065) / 0.13;
+      float dust = discDust(p, radius, solarDistance, arms, outer, complexDensity);
       if (!uSurveyReady && solarDistance > 0.1 && solarDistance < 1.4) {
-        dust += mix(nearDust, farDust, smoothstep(solarMid-0.05,solarMid+0.05,distance))
+        dust += 1.8 * mix(nearDust, farDust, smoothstep(solarMid-0.05,solarMid+0.05,distance))
               * exp(-pow((solarDistance-0.55)/0.22,2.0)) * 1.8;
       }
       vec2 measured = vec2(0.0);
@@ -170,7 +187,7 @@ export const GALACTIC_SKY_FRAGMENT_SHADER = /* glsl */ `
       }
       previous = farDistance;
       // Survey density is already calibrated as visual optical depth/kpc.
-      float tauV = measured.x + 1.8*dust*max(0.0,stepSize-measured.y);
+      float tauV = measured.x + dust*max(0.0,stepSize-measured.y);
       vec3 tau = vec3(0.76, 1.0, 1.38) * tauV;
       vec3 attenuation = exp(-tau);
       colour += transmission * emissivity * stepSize * emissionIntegral(tau);

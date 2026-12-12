@@ -21,8 +21,8 @@ export async function checkSurveySky(page, output) {
     const originalSize = renderer.getSize(new THREE.Vector2());
     const originalExposure = renderer.toneMappingExposure;
     const sky = new MilkyWayBackground(e.localDust);
-    const stars = new StarFieldBackground(1, e.localDust);
-    const skyStars = new StarFieldBackground(undefined, e.localDust);
+    const stars = new StarFieldBackground(1, e.localDust, sky.armTexture);
+    const skyStars = new StarFieldBackground(undefined, e.localDust, sky.armTexture);
     sky.setPlaneAlignment('galactic');
     stars.setPlaneAlignment('galactic');
     skyStars.setPlaneAlignment('galactic');
@@ -232,8 +232,8 @@ export async function checkSurveySky(page, output) {
       geo.getAttribute('color').setXYZ(0,0.8,0.8,0.8);
       geo.getAttribute('size').setX(0,3);
       const rgba = new Uint8Array(4*9*9);
-      function starFlux(kpc) {
-        const p = direction(303,-1).multiplyScalar(kpc * LY_PER_KPC);
+      function starFlux(kpc, ray = direction(303,-1)) {
+        const p = ray.clone().multiplyScalar(kpc * LY_PER_KPC);
         geo.getAttribute('position').setXYZ(0,p.x,p.y,p.z);
         geo.getAttribute('position').needsUpdate = true;
         renderer.render(scene,camera);
@@ -253,6 +253,23 @@ export async function checkSurveySky(page, output) {
       detailControl.click();
       check(foreground > 0 && behind < foreground * 0.9,
         'a star behind the measured Coalsack is dimmer than the same star at 120 pc');
+
+      // A star at the far edge of the survey and one at the Galactic centre
+      // share the same foreground column. Only the disc between them differs.
+      const centreRay = direction(0,0);
+      pose(origin, centreRay, 12);
+      stars.update(camera, 'linear');
+      const edge = starFlux(1.25, centreRay);
+      const nucleus = starFlux(GALACTIC_CENTRE_KPC, centreRay);
+      check(edge > 0 && nucleus < edge * .25,
+        'the distant absorbing disc hides bulge stars behind the same local column');
+      const highRay = direction(0,60);
+      pose(origin, highRay, 12);
+      stars.update(camera, 'linear');
+      const highEdge = starFlux(1.25, highRay);
+      const highDistant = starFlux(GALACTIC_CENTRE_KPC, highRay);
+      check(highEdge > 0 && Math.abs(highEdge - highDistant) < highEdge * .01,
+        'leaving the disc before the survey edge introduces no distant foreground veil');
 
       // Sample intrinsic HDR averaged over the same circular apertures as the catalogue.
       // The camera has a square field one degree across to inscribe each 0.5-degree cone.
@@ -279,7 +296,7 @@ export async function checkSurveySky(page, output) {
         core.modelGreen<adjacent.modelGreen && core.modelBlueRed<adjacent.modelBlueRed,
         'Gaia and the optical model both show a dimmer, redder Coalsack core than the adjacent field');
       return { fine, survey, planckColumnR, planckLightR, gaiaBrightnessR, gaiaColourR, fields: measured, coalsackGreen,
-        coalsackStarGreen: { foreground, behind, behindSurvey }, image: sheet.toDataURL('image/png').split(',')[1] };
+        coalsackStarGreen: { foreground, behind, behindSurvey }, discStarGreen: { edge, nucleus, highEdge, highDistant }, image: sheet.toDataURL('image/png').split(',')[1] };
     } finally {
       renderer.setRenderTarget(null);
       renderer.setSize(originalSize.x,originalSize.y,false);

@@ -39,6 +39,17 @@ describe('synthetic stellar populations', () => {
     field.dispose();
   });
 
+  it('borrows the diffuse sky arm texture without disposing it', () => {
+    const arms = new THREE.DataTexture();
+    const release = vi.fn();
+    arms.addEventListener('dispose', release);
+    const field = new StarFieldBackground(1, undefined, arms);
+    expect(field.points.material.uniforms.uGalacticArms.value).toBe(arms);
+    field.dispose();
+    expect(release).not.toHaveBeenCalled();
+    arms.dispose();
+  });
+
   it('switches the stellar eye response without rebuilding or leaking geometry', () => {
     const field = new StarFieldBackground(10);
     const geometry = field.points.geometry;

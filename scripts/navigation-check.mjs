@@ -163,4 +163,3 @@ export async function checkNavigation(page) {
     engine.onHoverObject(null, { x: 0, y: 0 });
   });
 }
-

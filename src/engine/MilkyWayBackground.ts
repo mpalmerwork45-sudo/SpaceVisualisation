@@ -38,7 +38,7 @@ export class MilkyWayBackground {
   private textureLoading?: Promise<void>;
   private photoLoaded = false;
 
-  private readonly armTexture = createGalacticArmTexture(GALACTIC_CENTRE_KPC);
+  public readonly armTexture = createGalacticArmTexture(GALACTIC_CENTRE_KPC);
   private surveyReady = false;
   private planeReady = false;
   private structureReady = false;

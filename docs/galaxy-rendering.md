@@ -128,7 +128,12 @@ same local volume. From Sol, the renderer reads cumulative extinction out to
 each source. Elsewhere, it intersects the radial shells between that source
 and the observer. The analytic dust model supplies the Galactic material
 outside the reconstruction and the initial sky while the assets load.
-Catalogue magnitudes already include foreground extinction.
+Synthetic stars and diffuse light share an absorbing disc, including the
+dust lanes of the arm model. For each synthetic point the renderer clips
+the foreground ray to the disc and integrates 24 samples between the
+observer and the star, discounting any path covered by the survey. The
+quadrature is approximate and can miss individual narrow lanes. Catalogue
+magnitudes already include foreground extinction.
 
 Galaxy: Render / Photo switches to the bundled 6000 × 3000 ESO/S. Brunier
 photographic reference. The JPEG is fetched locally only on first selection;
@@ -327,6 +332,9 @@ comparisons and rendering checks.
   120 and 350 pc toward the Coalsack, holding its intrinsic display flux
   fixed. The most distant point dims behind the cloud. Toggling the Planck
   detail leaves the 40 pc star and rays entirely outside the volume unchanged.
+  The suite also tests two distances beyond the local dust map. The Galactic
+  centre sightline crosses more disc dust while the high-latitude one stays
+  clear.
 - **Local contrast**. The suite compares the mean and pixel differences in
   the same central field with the fine detail enabled and disabled. It checks
   that finer structure appears without a large change in mean brightness.

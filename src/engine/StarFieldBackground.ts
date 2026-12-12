@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { galacticFrameQuaternion, ViewMode } from '../utils/coordinates';
-import { sampleArmStar } from './GalacticArms';
+import { createGalacticArmTexture, sampleArmStar } from './GalacticArms';
 import { PlaneAlignment } from './StarRenderer';
 import { LOCAL_DUST_GLSL, LocalDustVolume, localDustUniforms } from './LocalDustVolume';
-import { GALACTIC_CENTRE_KPC, GALACTIC_DUST_GLSL, LY_PER_KPC } from './GalacticSkyModel';
+import { DISC_DUST_GLSL, GALACTIC_CENTRE_KPC, GALACTIC_DUST_GLSL, LY_PER_KPC } from './GalacticSkyModel';
 
 const STAR_VERTEX_SHADER = /* glsl */ `
   attribute float size;
@@ -15,6 +15,44 @@ const STAR_VERTEX_SHADER = /* glsl */ `
   #include <logdepthbuf_pars_vertex>
   ${GALACTIC_DUST_GLSL}
   ${LOCAL_DUST_GLSL}
+  ${DISC_DUST_GLSL}
+
+  // A point star needs only the foreground optical depth. Integrate over
+  // the part of its sightline inside the thin disc, stopping at the star.
+  float discExtinction(vec3 origin, vec3 ray, float end) {
+    float lo = 0.0, hi = end;
+    const float halfHeight = 0.55;
+    if (abs(ray.y) > 0.000001) {
+      float a = (-halfHeight - origin.y) / ray.y;
+      float b = ( halfHeight - origin.y) / ray.y;
+      lo = max(lo, min(a, b));
+      hi = min(hi, max(a, b));
+    } else if (abs(origin.y) > halfHeight) return 0.0;
+    if (hi <= lo) return 0.0;
+    // Clip distant viewpoints to the same 20 kpc volume as the sky.
+    vec3 offset = origin - galacticCentre;
+    float mid = -dot(offset, ray);
+    vec3 closest = offset + ray * mid;
+    float halfChord = sqrt(max(0.0, 400.0 - dot(closest, closest)));
+    lo = max(lo, mid - halfChord);
+    hi = min(hi, mid + halfChord);
+    if (hi <= lo) return 0.0;
+    float stepSize = (hi - lo) / 24.0;
+    float tau = 0.0;
+    for (int i = 0; i < 24; ++i) {
+      vec3 p = origin + ray * (lo + (float(i) + 0.5) * stepSize);
+      float solarDistance = length(p);
+      float covered = uSurveyReady ? smoothstep(dustNear, dustInnerEnd, solarDistance)
+                    * (1.0 - smoothstep(dustOuterStart, dustFar, solarDistance)) : 0.0;
+      if (covered >= 1.0) continue;
+      vec2 disc = vec2(galacticCentre.x - p.x, -p.z);
+      float r = length(disc);
+      vec4 arms = textureLod(uGalacticArms, disc / 40.0 + 0.5, 0.0);
+      float density = discDust(p, r, solarDistance, arms, discEnvelope(r), armClouds(disc, p.y));
+      tau += density * stepSize * (1.0 - covered);
+    }
+    return tau;
+  }
 
   float dustAtCrossing(vec3 ray, float crossing, float distanceToStar) {
     float weight = smoothstep(-120.0, 120.0, crossing)
@@ -51,10 +89,10 @@ const STAR_VERTEX_SHADER = /* glsl */ `
       vColor = vec3(0.0);
       return;
     }
+    vec3 origin = uObserver / ${LY_PER_KPC};
+    float end = distanceToStar / ${LY_PER_KPC};
     float tau;
     if (uSurveyReady) {
-      vec3 origin = uObserver / ${LY_PER_KPC};
-      float end = distanceToStar / ${LY_PER_KPC};
       float offSunWeight = smoothstep(0.0001,0.001,length(origin));
       vec2 uv = dustUV(ray);
       tau = offSunWeight < 1.0 ? solarDustColumn(uv,end) * dustStructure(uv, 0.0) : 0.0;
@@ -65,6 +103,7 @@ const STAR_VERTEX_SHADER = /* glsl */ `
     } else {
       tau = foregroundExtinction(ray,distanceToStar);
     }
+    tau += discExtinction(origin, ray, end);
     float relativeFlux = min(3.0, dot(position, position) / (distanceToStar * distanceToStar));
     vColor = color * relativeFlux * exp(-vec3(0.76, 1.0, 1.38) * tau);
     float luminance = dot(vColor,vec3(0.2126,0.7152,0.0722));
@@ -99,7 +138,9 @@ export class StarFieldBackground {
   public points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private inverseFrame = new THREE.Quaternion();
 
-  constructor(count: number = 100000, localDust?: LocalDustVolume) {
+  private ownedArms?: THREE.DataTexture;
+
+  constructor(count: number = 100000, localDust?: LocalDustVolume, arms?: THREE.DataTexture) {
     console.log(`🌌 [StarFieldBackground] Generating ${count.toLocaleString()} deterministic unresolved stars...`);
 
     const geometry = new THREE.BufferGeometry();
@@ -176,11 +217,13 @@ export class StarFieldBackground {
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
+    if (!arms) this.ownedArms = createGalacticArmTexture(GALACTIC_CENTRE_KPC);
     const material = new THREE.ShaderMaterial({
       vertexShader: STAR_VERTEX_SHADER,
       fragmentShader: STAR_FRAGMENT_SHADER,
       uniforms: {
         ...(localDust?.uniforms ?? localDustUniforms()),
+        uGalacticArms: { value: arms ?? this.ownedArms },
         uEyeAdapted: { value: 1 },
         uObserver: { value: new THREE.Vector3() },
         uRenderDistance: { value: 90_000_000 }
@@ -218,6 +261,7 @@ export class StarFieldBackground {
   }
 
   public dispose() {
+    this.ownedArms?.dispose();
     this.points.geometry.dispose();
     const material = this.points.material;
     if (Array.isArray(material)) material.forEach(item => item.dispose());

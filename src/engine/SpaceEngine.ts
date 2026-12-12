@@ -184,7 +184,7 @@ export class SpaceEngine {
     this.scene.add(this.milkyWay.mesh);
 
     // 6. Procedural background stars
-    this.starField = new StarFieldBackground(undefined, this.localDust);
+    this.starField = new StarFieldBackground(undefined, this.localDust, this.milkyWay.armTexture);
     this.starField.setPlaneAlignment(this.planeAlignment);
     this.scene.add(this.starField.points);
     void this.loadLocalDust();
