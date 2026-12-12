@@ -4,7 +4,7 @@ import { LY_PER_AU } from '../utils/ephemeris';
 import { Anchor, Rect, placeLabel, projectAnchor } from './labelLayout';
 
 type Label = {
-  type: Exclude<SelectedObjectType, 'deepSpace'>;
+  type: SelectedObjectType;
   id: string;
   name: string;
   meta?: string;
@@ -33,7 +33,7 @@ export class LabelOverlay {
     if (!button) {
       button = document.createElement('button');
       button.type = 'button';
-      button.className = `${type}-label`;
+      button.className = type === 'deepSpace' ? 'star-label landmark' : `${type}-label`;
       button.dataset.id = id;
       button.title = `Inspect ${name}`;
       if (colour) button.style.setProperty('--planet-colour', colour);
@@ -61,8 +61,8 @@ export class LabelOverlay {
     const local = solSystemRenderer.group.visible && this.engine.cameraRadius < 0.005;
     const occupied: Rect[] = [];
     const bounds = { left: 8, right: width - 8, top: 8, bottom: height - 8 };
-    for (const panel of document.querySelectorAll<HTMLElement>(
-      '.top-controls, details[open] > .nav-controls, details[open] > .orientation-body, .search-results, .planet-nav, .spectral-filter-bar, .detail-modal, .sky-credit'
+    for (const panel of document.querySelectorAll(
+      '#plane-guides text, .top-controls, details[open] > .nav-controls, details[open] > .orientation-body, .search-results, .planet-nav, .spectral-filter-bar, .detail-modal, .sky-credit'
     )) {
       const rect = panel.getBoundingClientRect();
       if (rect.width && rect.height) occupied.push(rect);
@@ -111,10 +111,35 @@ export class LabelOverlay {
         meta: sol ? 'Solar System' : `${data.mag} mag · ${data.dist.toLocaleString()} ly`
       });
     }
-    // Bound the number of DOM nodes measured even in dense fields.
-    const brightest = stars.sort((a, b) => a.priority - b.priority).slice(0, 32);
-    for (const star of brightest) reserve(star.anchor);
-    labels.push(...brightest);
+    // At Galactic scales the solar neighbourhood fits under a single marker.
+    // Keep Sol (or the brightest visible star) at each distinct location.
+    const distinct: Anchor[] = [];
+    for (const star of stars.sort((a, b) => a.priority - b.priority)) {
+      const { x, y } = star.anchor;
+      if (distinct.some(a => (a.x - x) ** 2 + (a.y - y) ** 2 < 20 ** 2)) continue;
+      distinct.push(star.anchor);
+      reserve(star.anchor);
+      labels.push(star);
+      if (distinct.length === 32) break;
+    }
+    if (this.showStars && this.engine.viewMode === 'linear' && camera.position.length() > 12000) {
+      for (const id of ['milky_way_core', 'lmc', 'smc']) {
+        const node = this.engine.deepSpaceRenderer.objectsMap.get(id);
+        if (!node?.mesh.visible) continue;
+        const { data, position } = node;
+        const anchor = project(position, (data.galaxy?.physicalDiameterLy ?? 0) / 2);
+        if (!anchor || anchor.radius > height * 0.25) continue;
+        const centre = id === 'milky_way_core';
+        // Leave the bright bulge clear even when the nucleus is subpixel.
+        if (centre) anchor.radius = Math.min(46, height * 0.06);
+        reserve(anchor);
+        labels.push({
+          type: 'deepSpace', id, anchor, priority: centre ? -29 : -28,
+          name: centre ? 'Galactic centre' : data.name.split(' (')[0],
+          meta: centre ? 'Sagittarius A*' : `${data.dist.toLocaleString()} ly from Sol`
+        });
+      }
+    }
     labels.sort((a, b) => a.priority - b.priority);
     const active = new Set<HTMLButtonElement>();
     const candidates = labels.map(label => {

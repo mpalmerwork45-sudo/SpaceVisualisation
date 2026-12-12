@@ -46,6 +46,7 @@ export class GridRenderer {
     this.ringsGroup.visible = visible;
   }
 
+  public get gridVisible() { return this.gridMesh.visible; }
   public get ringsVisible() { return this.ringsGroup.visible; }
 
   public updateGrid(viewMode: ViewMode, _planeAlignment: PlaneAlignment) {

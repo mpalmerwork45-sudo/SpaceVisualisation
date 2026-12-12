@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { checkCatalogueModels } from './catalogue-render-check.mjs';
 import { checkSurveySky } from './survey-render-check.mjs';
 import { checkNavigation } from './navigation-check.mjs';
+import { checkUIControls } from './ui-controls-check.mjs';
 
 // Run against a Vite dev server: AUDIT_URL=http://127.0.0.1:5179 npm run test:browser
 // CHROME_PATH can use an installed browser instead of Playwright's Chromium.
@@ -105,6 +106,7 @@ try {
   });
   await checkNavigation(page);
   results.surveySky = await checkSurveySky(page, output);
+  await checkUIControls(page);
 
   results.frame = await page.evaluate(() => {
     click('btn-view-sol'); snap();

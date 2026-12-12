@@ -177,6 +177,14 @@ when north is up, following the catalogue longitude convention. Zero is the
 direction from Sol toward the Galactic centre or the J2000 March equinox,
 respectively. Azimuth is undefined at the poles.
 
+**Orientation → Show Galactic and ecliptic horizons** traces the two planes
+through the observer. These are directions on the sky, so they remain useful
+away from Sol. A horizon disappears when it falls outside the field of view.
+**Explore & settings** offers a separate **Map grid** and **Distance Rings**
+centred on Sol. **Whole Milky Way** opens a north-pole view of the disc.
+**Stars & landmarks** labels Sol, the Galactic centre and the Magellanic
+Clouds at this scale. Select a label to inspect that part of the map.
+
 **Free** turns in place about the camera's own axes. Use Q and E to roll,
 and R to level the horizon. The readout still uses the last chosen reference
 plane. Switching back to either plane levels the camera. **Return to focus**

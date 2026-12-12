@@ -16,6 +16,7 @@ export function planetKind(id: string) {
 
 function normalize(text: string) {
   return text.normalize('NFKD').toLowerCase()
+    .replace(/\bcentre\b/g, 'center')
     .replace(/\p{M}/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\b(m|ngc|ic)\s+(\d+)\b/g, '$1$2')

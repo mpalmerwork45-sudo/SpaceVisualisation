@@ -1,8 +1,9 @@
-import { SpaceEngine, NavigationMode, ObjectSelection, SelectedObjectType } from '../engine/SpaceEngine';
+import { SpaceEngine, GalacticView, NavigationMode, ObjectSelection, SelectedObjectType } from '../engine/SpaceEngine';
 import { PLANET_EPHEMERIS, LY_PER_AU } from '../utils/ephemeris';
 import { getSpectralCssColor } from '../utils/coordinates';
 import { AudioEngine } from './AudioEngine';
 import { LabelOverlay } from './LabelOverlay';
+import { projectHorizon } from './planeGuides';
 import { PLANET_APPEARANCE } from '../data/planetAppearance';
 import { Vector3 } from 'three';
 import { matchesSpectralFilter } from '../engine/StarRenderer';
@@ -21,6 +22,8 @@ export class UIManager {
   private audioEngine: AudioEngine;
   private uiContainer: HTMLElement;
   private labelOverlay: LabelOverlay;
+  private guideLayer!: SVGSVGElement;
+  private lastLayers?: string;
 
   private tooltipElem!: HTMLElement;
   private modalElem!: HTMLElement;
@@ -43,8 +46,9 @@ export class UIManager {
     this.syncEngineControls();
 
     this.engine.onRenderFrame = () => {
-      document.getElementById('planet-nav')!.hidden = !this.engine.solSystemRenderer.group.visible;
+      this.syncPlanetControls();
       this.updateOrientationTelemetry();
+      if (this.guideLayer.style.display !== 'none') this.updatePlaneGuides();
       if (this.engine.simulationPlaying) this.updateSimulationReadout();
       this.labelOverlay.updateLabels();
     };
@@ -52,6 +56,10 @@ export class UIManager {
 
   private createUIOverlay() {
     this.uiContainer.innerHTML = `
+      <svg id="plane-guides" style="display:none" aria-hidden="true" width="100%" height="100%">
+        <g data-plane="galactic"><path/><text>Galactic plane</text></g>
+        <g data-plane="ecliptic"><path/><text>Ecliptic</text></g>
+      </svg>
       <!-- MAIN TOP NAVIGATION BAR -->
       <div class="top-controls">
       <header class="navbar">
@@ -88,6 +96,9 @@ export class UIManager {
           <!-- QUICK ORIENTATION CONTROLS -->
           <div class="control-group">
             <span class="group-label">Preset Viewpoints:</span>
+            <button id="btn-view-galaxy" class="btn-preset" title="See the whole Milky Way from above its north pole">
+              Whole Milky Way
+            </button>
             <button id="btn-center-galactic-center" class="btn-preset" title="Turn toward the Galactic centre from here, preserving your position, focus and zoom">
               🧭 Center Galactic Bulge
             </button>
@@ -119,10 +130,10 @@ export class UIManager {
 
           <!-- TOGGLES -->
           <div class="control-group toggles-group">
-            <label class="toggle-switch" title="Toggle Smart De-cluttered Star Labels">
+            <label class="toggle-switch" title="Label stars and Galactic landmarks at the current scale">
               <input type="checkbox" id="chk-star-labels" checked>
               <span class="slider"></span>
-              <span class="toggle-label">Star Labels</span>
+              <span class="toggle-label">Stars &amp; landmarks</span>
             </label>
 
             <label class="toggle-switch">
@@ -143,12 +154,18 @@ export class UIManager {
               <span class="toggle-label">Planetary Orbits</span>
             </label>
 
-            <label class="toggle-switch" title="Toggle 10, 25, 50 ly Concentric Rings">
+            <label class="toggle-switch" title="Show a reference grid through Sol in the selected plane">
+              <input type="checkbox" id="chk-grid">
+              <span class="slider"></span>
+              <span class="toggle-label">Map grid</span>
+            </label>
+            <label class="toggle-switch" title="Rings at 10, 25, 50 and 100 light-years from Sol">
               <input type="checkbox" id="chk-rings">
               <span class="slider"></span>
               <span class="toggle-label">Distance Rings</span>
             </label>
 
+            <p class="group-label" id="map-layers-note" hidden></p>
             <button id="btn-audio" class="btn-icon" title="Play an ambient soundtrack of slow harmonies, distant bells and deep undertones" aria-pressed="false" aria-controls="sound-controls">
               ♫ Soundtrack: Off
             </button>
@@ -203,6 +220,11 @@ export class UIManager {
         </summary>
         <div class="orientation-body">
         <p id="navigation-hint"></p>
+        <label class="toggle-switch guide-toggle" title="Trace the directions parallel to both planes on the sky">
+          <input type="checkbox" id="chk-plane-guides">
+          <span class="slider"></span>
+          <span>Show <span class="guide-galactic">Galactic</span> and <span class="guide-ecliptic">ecliptic</span> horizons</span>
+        </label>
         <div class="axis-btn-row">
           <span class="axis-label">Look 5°</span>
           <button id="btn-yaw-left" class="btn-axis" title="Look left (←)">← Left</button>
@@ -231,9 +253,13 @@ export class UIManager {
         </div>
       </details>
       </div>
+      <div class="sky-credit hidden" id="sky-credit">
+        Milky Way: <a href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noopener noreferrer">ESO/S. Brunier</a>
+        · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>
+      </div>
       </div>
 
-      <!-- SPECTRAL FILTER BAR -->
+      <!-- PLANET NAVIGATION AND SPECTRAL FILTER -->
       <nav class="planet-nav" id="planet-nav" aria-label="Explore the Solar System">
         <div class="planet-nav-heading">
           <span>Solar System</span>
@@ -260,10 +286,6 @@ export class UIManager {
       </div>
 
       <!-- HOVER TOOLTIP -->
-      <div class="sky-credit hidden" id="sky-credit">
-        Milky Way: <a href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noopener noreferrer">ESO/S. Brunier</a>
-        · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>
-      </div>
       <div id="tooltip" class="tooltip hidden"></div>
 
       <!-- OBJECT DETAIL SIDEBAR / MODAL -->
@@ -273,11 +295,65 @@ export class UIManager {
       </div>
     `;
 
+    this.guideLayer = this.uiContainer.querySelector<SVGSVGElement>('#plane-guides')!;
+    document.getElementById('labels-container')!.before(this.guideLayer);
     this.tooltipElem = document.getElementById('tooltip')!;
     this.modalElem = document.getElementById('detail-modal')!;
     this.searchInput = document.getElementById('search-input') as HTMLInputElement;
     this.searchResultsElem = document.getElementById('search-results')!;
     this.bindUIEvents();
+  }
+
+  private updatePlaneGuides() {
+    const { camera, planeAlignment } = this.engine;
+    const { clientWidth: width, clientHeight: height } = this.uiContainer;
+    const top = this.uiContainer.querySelector('.top-controls')!.getBoundingClientRect().bottom + 22;
+    const bottom = this.uiContainer.querySelector(this.engine.solSystemRenderer.group.visible
+      ? '.planet-nav' : '.spectral-filter-bar')!.getBoundingClientRect().top - 10;
+    let caption: { x: number; y: number } | undefined;
+    for (const plane of ['galactic', 'ecliptic'] as const) {
+      const group = this.guideLayer.querySelector<SVGGElement>(`[data-plane="${plane}"]`)!;
+      const line = projectHorizon(camera, planeAlignment, plane, width, height);
+      if (!line) { group.style.display = 'none'; continue; }
+      group.style.display = '';
+      const [start, end] = line;
+      const path = `M${start.x},${start.y} L${end.x},${end.y}`;
+      const outline = group.querySelector('path')!;
+      if (outline.getAttribute('d') !== path) outline.setAttribute('d', path);
+      // Place each caption along its line in space left by the toolbars.
+      const label = group.querySelector('text')!;
+      const locations = plane === 'galactic' ? [0.16,0.25,0.76,0.6,0.4] : [0.76,0.67,0.27,0.58,0.42];
+      let shown = false;
+      for (const t of locations) {
+        const x = start.x + (end.x-start.x)*t, y = start.y + (end.y-start.y)*t - 8;
+        if (y < top || y > bottom || x < 24 || x > width - 24) continue;
+        const centre = Math.max(54, Math.min(width - 54, x));
+        if (caption && Math.abs(centre - caption.x) < 88 && Math.abs(y - caption.y) < 18) continue;
+        caption = { x: centre, y };
+        const left = String(centre);
+        if (label.getAttribute('x') !== left) label.setAttribute('x', left);
+        if (label.getAttribute('y') !== String(y)) label.setAttribute('y', String(y));
+        shown = true;
+        break;
+      }
+      label.style.display = shown ? '' : 'none';
+    }
+  }
+
+  private syncPlanetControls() {
+    const visible = this.engine.solSystemRenderer.group.visible;
+    const sky = this.engine.viewMode === 'realistic';
+    const layers = visible ? 'solar' : sky ? 'sky' : 'map';
+    if (this.lastLayers === layers) return;
+    this.lastLayers = layers;
+    const note = document.getElementById('map-layers-note')!;
+    document.getElementById('planet-nav')!.hidden = !visible;
+    for (const id of ['chk-planet-orbits', 'chk-planet-labels']) {
+      (document.getElementById(id) as HTMLInputElement).disabled = !visible;
+    }
+    note.hidden = visible;
+    note.textContent = sky ? 'The grid and rings are map layers. Choose Sol Planetary Zoom for planets and orbits.'
+      : 'Choose Sol Planetary Zoom for planet labels and orbits.';
   }
 
   private updateOrientationTelemetry() {
@@ -342,6 +418,10 @@ export class UIManager {
     const rings = document.getElementById('chk-rings') as HTMLInputElement;
     rings.checked = this.engine.gridRenderer.ringsVisible;
     rings.disabled = sky;
+    const grid = document.getElementById('chk-grid') as HTMLInputElement;
+    grid.checked = this.engine.gridRenderer.gridVisible;
+    grid.disabled = sky;
+    this.syncPlanetControls();
     (document.getElementById('chk-planet-orbits') as HTMLInputElement).checked = this.engine.solSystemRenderer.orbitsVisible;
     (document.getElementById('chk-constellations') as HTMLInputElement).checked = this.engine.constellationRenderer.group.visible;
     document.querySelectorAll<HTMLElement>('.btn-spectral').forEach(button => mark(button, button.dataset.class === this.engine.spectralFilter));
@@ -404,6 +484,10 @@ export class UIManager {
     click('btn-turn-180', () => this.engine.turnAround180());
     click('btn-top-g-pole', () => this.engine.setPresetViewpoint('look_galactic_pole'));
     click('btn-top-e-pole', () => this.engine.setPresetViewpoint('ecliptic_north'));
+    click('btn-view-galaxy', () => {
+      this.closeMenus();
+      this.showGalacticView('milky_way');
+    });
     click('btn-view-sol', () => this.engine.setPresetViewpoint('sol_center'));
     click('btn-return-focus', () => this.engine.returnToFocus());
     document.querySelectorAll<HTMLButtonElement>('[data-navigation]').forEach(button => {
@@ -519,6 +603,13 @@ export class UIManager {
       this.engine.solSystemRenderer.setOrbitsVisible((e.target as HTMLInputElement).checked);
     });
 
+    const guides = document.getElementById('chk-plane-guides') as HTMLInputElement;
+    guides.addEventListener('change', () => {
+      this.guideLayer.style.display = guides.checked ? '' : 'none';
+      if (guides.checked) this.updatePlaneGuides();
+    });
+    const grid = document.getElementById('chk-grid') as HTMLInputElement;
+    grid.addEventListener('change', () => this.engine.gridRenderer.setGridVisible(grid.checked));
     const chkRings = document.getElementById('chk-rings') as HTMLInputElement;
     chkRings.addEventListener('change', (e) => {
       this.engine.gridRenderer.setRingsVisible((e.target as HTMLInputElement).checked);
@@ -632,6 +723,12 @@ export class UIManager {
     options[index].scrollIntoView({ block: 'nearest' });
   }
 
+  private showGalacticView(view: GalacticView) {
+    this.modalElem.classList.add('hidden');
+    void this.changeSkySource('render');
+    this.engine.inspectGalacticView(view);
+  }
+
   private async changeSkySource(mode: 'photo' | 'render') {
     await this.engine.setMilkyWayMode(mode);
     const photo = this.engine.milkyWay.mode === 'photo';
@@ -672,9 +769,7 @@ export class UIManager {
         button.append(name, label);
         button.addEventListener('click', () => {
           if (match.type === 'viewpoint') {
-            this.modalElem.classList.add('hidden');
-            void this.changeSkySource('render');
-            this.engine.inspectGalacticView(match.id);
+            this.showGalacticView(match.id);
           } else {
             this.selectAndFocus(match.type, match.id);
           }
