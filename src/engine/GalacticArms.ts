@@ -39,13 +39,19 @@ export function armDensity(x: number, y: number) {
 
   // Low-contrast continuation for areas without maser distances, principally
   // on the far side. It winds in the same sense as the fitted segments.
-  const phase = angle + Math.log(radius / 9.8) / Math.tan(12 * Math.PI / 180);
-  const prior = 0.45 * (0.5 + 0.5 * Math.cos(4 * phase)) ** 4;
+  // Only the unconstrained continuation meanders. Evaluate the perturbations
+  // in Cartesian coordinates so there is no branch cut at +/-180 degrees.
+  const drift = field(x * 0.19 + 81, y * 0.19 - 39) - 0.5;
+  const bend = field(0.55 * x, 0.55 * y + 80) - 0.5;
+  const phase = angle + Math.log(radius / 9.8) / Math.tan(12 * Math.PI / 180)
+    + 0.68 * drift + 0.074 * bend + 0.18 * y / radius;
+  const strength = 0.18 + 0.30 * field(x * 0.31 - 13, y * 0.31 - 19);
+  const prior = strength * (0.5 + 0.5 * Math.cos(4 * phase)) ** 4;
   return Math.max(ridge, (1 - covered) * prior)
     * THREE.MathUtils.smoothstep(radius, 1.5, 3) * (1 - THREE.MathUtils.smoothstep(radius, 16, 19));
 }
 
-const size = 512;
+const size = 768;
 let cached: { solarRadius: number; pixels: Uint8Array<ArrayBuffer> } | undefined;
 
 function lattice(x: number, y: number) {
@@ -88,19 +94,25 @@ function bakeDiscStructure(pixels: Uint8Array, pixelKpc: number) {
       const waviness = field(u * 0.57 - 14, v * 0.57 + 6);
       const nx = x / (r * pixelKpc), ny = y / (r * pixelKpc);
       const offsetRidge = (offset: number) => sampleRidge(pixels, i + nx * offset, j + ny * offset);
-      const ridge = offsetRidge(0.22 * (waviness - 0.5));
+      const streams = field(u * 1.05 + broad * 2, v * 1.05 - 6);
+      const wisps = field(3.84 * u + 2 * streams, 3.84 * v - 22);
+      const ridge = offsetRidge(0.25 * (waviness - 0.5) + 0.13 * (streams - 0.5));
       const spur = offsetRidge(1.55 * (broad - 0.32)) * THREE.MathUtils.smoothstep(waviness, 0.33, 0.81);
       const associations = field(x * 1.34 + waviness, y * 1.34 - 19);
-      const clusters = field(x * 3.72 + 91, y * 3.72 + 11);
-      const complexes = THREE.MathUtils.smoothstep(0.65 * associations + 0.35 * clusters, 0.31, 0.77);
-      const young = Math.min(1, Math.max(ridge, 0.65 * spur) ** 0.72 * (0.20 + 0.9 * complexes));
+      const clusters = field(x * 4.2 + 91, y * 4.2 + 11);
+      const knots = field(x * 10.53 + streams, y * 10.53 + 6.5);
+      const complexes = THREE.MathUtils.smoothstep(
+        0.46 * associations + 0.24 * clusters + 0.16 * wisps + 0.14 * knots, 0.30, 0.75);
+      const young = Math.min(1, Math.max(ridge, 0.78 * spur) ** 0.66 *
+        (0.12 + complexes * (0.37 + 0.76 * streams + 0.51 * knots)));
       // Dust tends to the inner arm edge; its secondary lane intermittently
       // peels off into the inter-arm region instead of outlining every arm.
       const lane = offsetRidge(0.31 + 0.29 * (waviness - 0.5));
       const fork = offsetRidge(0.26 + 1.4 * (broad - 0.28)) * (0.25 + 0.65 * waviness);
       const fibre = field(u * 1.62 + 3 * broad, v * 1.62 + 17);
-      const dust = Math.min(1, Math.max(lane, fork) * (0.25 + 0.85 * fibre));
-      const hii = young * THREE.MathUtils.smoothstep(0.45 * associations + 0.55 * clusters, 0.63, 0.84);
+      const dust = Math.min(1, Math.max(lane, fork) * (0.10 + 0.91 * fibre + 0.47 * wisps));
+      const hii = young * THREE.MathUtils.smoothstep(
+        0.32 * associations + 0.38 * clusters + 0.30 * knots, 0.64, 0.82);
       pixels[index + 1] = Math.round(255 * young);
       pixels[index + 2] = Math.round(255 * dust);
       pixels[index + 3] = Math.round(255 * hii);
@@ -108,8 +120,7 @@ function bakeDiscStructure(pixels: Uint8Array, pixelKpc: number) {
   }
 }
 
-/** Bake once on the CPU. Each ray step then needs just one filtered texture read. */
-export function createGalacticArmTexture(solarRadius: number) {
+function armPixels(solarRadius: number) {
   if (cached?.solarRadius !== solarRadius) {
     const pixels = new Uint8Array(4 * size * size);
     const pixelKpc = (40 / size) * (8.15 / solarRadius);
@@ -122,7 +133,33 @@ export function createGalacticArmTexture(solarRadius: number) {
     bakeDiscStructure(pixels, pixelKpc);
     cached = { solarRadius, pixels };
   }
-  const texture = new THREE.DataTexture(cached.pixels, size, size, THREE.RGBAFormat);
+  return cached.pixels;
+}
+
+/** Distribute synthetic young stars using the same associations as the
+ * emissive gas, so a change of viewpoint produces consistent parallax. */
+export function sampleArmStar(solarRadius: number, random: () => number, out: THREE.Vector2) {
+  const pixels = armPixels(solarRadius);
+  // Sample the disc by area, with a small inter-arm population. The image
+  // centre is the Galactic centre. The atlas spans 40 kpc.
+  for (let attempt = 0; attempt < 256; attempt++) {
+    const x = random(), y = random();
+    const dx = (x-0.5) * 40, dy = (y-0.5) * 40;
+    const r2 = dx*dx + dy*dy;
+    if (r2 < 4 || r2 > 17**2 || (solarRadius-dx)**2 + dy*dy < 0.125**2) continue;
+    const young = pixels[4 * (Math.floor(y * size) * size + Math.floor(x * size)) + 1] / 255;
+    if (random() < (0.015 + young) * (1 - THREE.MathUtils.smoothstep(Math.sqrt(r2), 12, 17))) {
+      return out.set(dx, dy);
+    }
+  }
+  // Bounded fallback for low acceptance rates.
+  const angle = 2 * Math.PI * random(), radius = 3 + 4 * random();
+  return out.set(Math.cos(angle) * radius, Math.sin(angle) * radius);
+}
+
+/** Bake once on the CPU. Each ray step then needs just one filtered texture read. */
+export function createGalacticArmTexture(solarRadius: number) {
+  const texture = new THREE.DataTexture(armPixels(solarRadius), size, size, THREE.RGBAFormat);
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;

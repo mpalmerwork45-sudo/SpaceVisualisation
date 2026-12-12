@@ -76,16 +76,20 @@ The Milky Way shader integrates 96 segments of stellar emission and
 wavelength-dependent absorption along each sightline. Seven spiral-arm
 segments follow the fitted locations, pitch changes, widths and azimuth
 ranges in Reid et al.'s maser parallax study. A lower-contrast spiral model
-continues beyond the observed segments on the far side. Procedural dust
-lanes branch along the arm ridges, and young stellar associations and ionized
-gas add structure within the thin disc. The bar and older stellar disc
-provide broad emission behind the arms. The procedural detail is fixed in
+continues beyond the observed segments on the far side. Its pitch and
+amplitude vary smoothly. Procedural dust lanes branch along the arm ridges,
+and young stellar associations and ionized gas add structure within the thin
+disc. A 768 × 768 grid places young synthetic stars along these same
+associations. The bulge stars follow a tapered three-dimensional bar.
+The bar and older stellar disc provide broad emission behind the arms. The procedural detail is fixed in
 Galactocentric coordinates so it stays in place as the camera moves.
 [Arm parameters, Table 2](https://arxiv.org/abs/1910.03357)
 
-The integration runs into a half-resolution, linear half-float HDR framebuffer.
-The full-resolution sky presentation applies observation response and tone
-mapping once. The renderer caches the integration for a given camera pose,
+The moving view uses a half-resolution, linear half-float HDR framebuffer.
+After a short pause, the renderer fills a second buffer in eight strips,
+up to 2.07 megapixels. The finished frame replaces the preview in one step.
+Movement discards unfinished strips. The final presentation applies exposure
+and tone mapping once. Enhanced Exposure also lifts faint outer arms. The renderer caches the integration for a given camera pose,
 projection, physical observer position, coordinate frame, drawing-buffer size
 and set of loaded surveys. Presentation reuses the same integration at
 different exposures. Photo mode skips the integration.

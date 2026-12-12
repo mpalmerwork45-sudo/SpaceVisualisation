@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { armDensity, createGalacticArmTexture } from './GalacticArms';
+import { Vector2 } from 'three';
+import { armDensity, createGalacticArmTexture, sampleArmStar } from './GalacticArms';
 
 describe('maser-traced Milky Way arms', () => {
   const at = (beta: number, radius: number) =>
@@ -16,6 +17,24 @@ describe('maser-traced Milky Way arms', () => {
     expect(at(94, 6.04 * Math.exp(-70 * Math.PI / 180 * Math.tan(Math.PI / 180)))).toBeCloseTo(1);
     expect(at(180 - 0.001, 9)).toBeCloseTo(at(-180 + 0.001, 9), 3);
     expect(at(45, 20)).toBe(0);
+  });
+
+  it('populates the fitted spiral arms with young stars throughout the disc', () => {
+    let seed = 353;
+    const random = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 2**32;
+    const point = new Vector2();
+    let count = 0, total = 0, envelope = 0;
+    for (let i = 0; i < 6000; i++) {
+      sampleArmStar(8.15, random, point);
+      const r = point.length();
+      if (r > 9 && r < 17) count++;
+      total += armDensity(point.x, point.y);
+      const angle = random() * Math.PI * 2;
+      envelope += armDensity(r * Math.cos(angle), r * Math.sin(angle));
+    }
+    expect(count).toBeGreaterThan(1000);
+    expect(total).toBeGreaterThan(envelope * 1.5);
+    expect(sampleArmStar(8.15, () => 0, point).length()).toBe(3);
   });
 
   it('keeps the measured ridge channel and places distinct clouds and young stars along it', () => {

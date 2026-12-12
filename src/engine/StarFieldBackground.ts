@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { galacticFrameQuaternion, ViewMode } from '../utils/coordinates';
+import { sampleArmStar } from './GalacticArms';
 import { PlaneAlignment } from './StarRenderer';
 import { LOCAL_DUST_GLSL, LocalDustVolume, localDustUniforms } from './LocalDustVolume';
 import { GALACTIC_CENTRE_KPC, GALACTIC_DUST_GLSL, LY_PER_KPC } from './GalacticSkyModel';
@@ -121,39 +122,48 @@ export class StarFieldBackground {
       return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
     };
 
-    const bulgeDistance = GALACTIC_CENTRE_KPC * LY_PER_KPC;
+    const inPlane = new THREE.Vector2();
     const thinDiskSigma = 7.5 * Math.PI / 180;
 
     for (let i = 0; i < count; i++) {
-      // A separate old-star bulge is essential: a longitude-uniform band reads
-      // as mist even when the diffuse density model has a central bulge.
       const population = random();
-      const longitude = population < 0.4 ? gaussian() * THREE.MathUtils.degToRad(15)
-        : random() * Math.PI * 2;
-      const latitude = population < 0.8
-        ? THREE.MathUtils.clamp(gaussian() * thinDiskSigma, -Math.PI / 2, Math.PI / 2)
-        : Math.asin(2 * random() - 1);
-      const cosLatitude = Math.cos(latitude);
-      const depth = random();
-      const distance = population < 0.4 ? bulgeDistance + (depth - 0.5) * 12000
-        : population < 0.8 ? Math.min(38000, 400 - 11000 * Math.log(1 - depth))
-        : 700 + depth * 7500;
-
-      // Local axes are +X=l=0, +Y=b=+90, -Z=l=90.
-      positions[i * 3] = distance * cosLatitude * Math.cos(longitude);
-      positions[i * 3 + 1] = distance * Math.sin(latitude);
-      positions[i * 3 + 2] = -distance * cosLatitude * Math.sin(longitude);
+      const young = population >= 0.32 && population < 0.58;
+      if (population < 0.32) {
+        // Smooth 3D bar in the same rotated axes as the diffuse bulge. A
+        // hard cut in distance from Sol would expose a curved wall of stars
+        // when viewed from the side or above the Galactic plane.
+        const scale = 0.74 + 0.63 * random();
+        const major = gaussian() * 1.83 * scale, minor = gaussian() * 0.99 * scale;
+        positions[i * 3] = (GALACTIC_CENTRE_KPC - (0.891 * major - 0.454 * minor)) * LY_PER_KPC;
+        positions[i * 3 + 1] = gaussian() * 0.69 * scale * LY_PER_KPC;
+        positions[i * 3 + 2] = -(0.454 * major + 0.891 * minor) * LY_PER_KPC;
+      } else if (young) {
+        sampleArmStar(GALACTIC_CENTRE_KPC, random, inPlane);
+        positions[i * 3] = (GALACTIC_CENTRE_KPC - inPlane.x) * LY_PER_KPC;
+        positions[i * 3 + 1] = gaussian() * 0.14 * LY_PER_KPC;
+        positions[i * 3 + 2] = -inPlane.y * LY_PER_KPC;
+      } else {
+        // Local thin-disc and nearby stars use a flux-limited distribution.
+        const longitude = random() * Math.PI * 2;
+        const latitude = population < 0.8
+          ? THREE.MathUtils.clamp(gaussian() * thinDiskSigma, -Math.PI / 2, Math.PI / 2)
+          : Math.asin(2 * random() - 1);
+        const distance = population < 0.8 ? 400 + 21000 * (1 - Math.pow(random(), 0.55)) : 700 + random() * 7500;
+        positions[i * 3] = distance * Math.cos(latitude) * Math.cos(longitude);
+        positions[i * 3 + 1] = distance * Math.sin(latitude);
+        positions[i * 3 + 2] = -distance * Math.cos(latitude) * Math.sin(longitude);
+      }
 
       // Flux-limited naked-eye-like mix. Cool dwarfs dominate the Galaxy by
       // number, but most are too faint to dominate an apparent star field.
-      const colourSample = random();
+      const colourSample = young ? 0.54 + 0.46 * random() : random();
       const colourIndex = colourSample < 0.16 ? 0
         : colourSample < 0.38 ? 1
           : colourSample < 0.68 ? 2
             : colourSample < 0.86 ? 3
               : colourSample < 0.97 ? 4 : 5;
       const colour = palette[colourIndex].clone();
-      const brightness = 0.025 + Math.pow(random(), 4.5) * 0.75;
+      const brightness = (0.025 + Math.pow(random(), 4.5) * 0.75) * (young ? 0.68 : 1);
       colour.multiplyScalar(brightness);
       colors[i * 3] = colour.r;
       colors[i * 3 + 1] = colour.g;
