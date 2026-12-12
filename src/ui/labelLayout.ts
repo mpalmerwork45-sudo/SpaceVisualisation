@@ -2,6 +2,26 @@ import { PerspectiveCamera, Vector3 } from 'three';
 
 export type Rect = { left: number; top: number; right: number; bottom: number };
 export type Anchor = { x: number; y: number; radius: number };
+export type Disc = Anchor & { depth: number };
+
+/** Start just inside the rounded label and stop two pixels short of the limb. */
+export function planetLeader({ x, y, radius }: Anchor, box: Rect) {
+  const left = Math.max(box.left + 3, Math.min(box.right - 3, x));
+  const top = Math.max(box.top + 3, Math.min(box.bottom - 3, y));
+  const dx = x - left, dy = y - top;
+  return {
+    x: left - box.left, y: top - box.top,
+    angle: Math.atan2(dy, dx), length: Math.max(0, Math.hypot(dx, dy) - radius - 2)
+  };
+}
+
+/** Avoid identifying the frontmost body with a hidden planet's name. */
+export function obscured(planet: Disc, discs: Disc[], panels: Rect[]) {
+  return discs.some(body => body.depth < planet.depth &&
+    Math.hypot(planet.x - body.x, planet.y - body.y) < body.radius) ||
+    panels.some(panel => planet.x >= panel.left && planet.x <= panel.right &&
+      planet.y >= panel.top && planet.y <= panel.bottom);
+}
 
 /** Depth in view space stays meaningful at the full range of the catalogue.
  * With a near plane at 1e-11 ly, projected z rounds to 1 for distant stars. */
@@ -12,7 +32,7 @@ export function projectAnchor(camera: PerspectiveCamera, position: Vector3, widt
   point.applyMatrix4(camera.projectionMatrix);
   if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1) return null;
   const radius = size * height * camera.projectionMatrix.elements[5] / (2 * depth);
-  return { x: (1 + point.x) * width / 2, y: (1 - point.y) * height / 2, radius };
+  return { x: (1 + point.x) * width / 2, y: (1 - point.y) * height / 2, radius, depth };
 }
 
 /** Fit the measured button alongside its marker. Prefer omission to moving a

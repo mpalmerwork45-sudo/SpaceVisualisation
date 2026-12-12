@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import type { SpaceEngine, SelectedObjectType } from '../engine/SpaceEngine';
 import { LY_PER_AU } from '../utils/ephemeris';
-import { Anchor, Rect, placeLabel, projectAnchor } from './labelLayout';
+import { Anchor, Disc, Rect, obscured, placeLabel, planetLeader, projectAnchor } from './labelLayout';
 
 type Label = {
   type: SelectedObjectType;
@@ -37,6 +37,12 @@ export class LabelOverlay {
       button.dataset.id = id;
       button.title = `Inspect ${name}`;
       if (colour) button.style.setProperty('--planet-colour', colour);
+      if (type === 'planet') {
+        const leader = document.createElement('span');
+        leader.className = 'planet-leader';
+        leader.ariaHidden = 'true';
+        button.append(leader);
+      }
       const title = document.createElement('span');
       title.textContent = name;
       title.className = type === 'constellation' ? 'constellation-title' : 'label-name';
@@ -75,17 +81,26 @@ export class LabelOverlay {
     };
     if (local) {
       const position = new Vector3();
+      const panels = occupied.slice();
+      const sun = project(position, starRenderer.visibleSunRadius);
+      const discs: Disc[] = sun ? [sun] : [];
+      const planets: (Label & { anchor: Disc })[] = [];
       for (const [id, { mesh, data, rings }] of solSystemRenderer.planetsMap) {
         if (!mesh.visible) continue;
-        const radius = mesh.userData.displayRadius * (rings?.geometry.parameters.outerRadius ?? 1);
-        const anchor = project(mesh.getWorldPosition(position), radius);
-        if (!anchor) continue;
+        const body = project(mesh.getWorldPosition(position), mesh.userData.displayRadius);
+        if (!body) continue;
+        discs.push(body);
+        // Reserve the ring silhouette for text without treating it as opaque.
+        const anchor = rings ? { ...body, radius: body.radius * rings.geometry.parameters.outerRadius } : body;
         reserve(anchor);
         if (!this.showPlanets || (focusedPlanetId === id && anchor.radius > 40)) continue;
-        labels.push({
+        planets.push({
           type: 'planet', id, anchor, name: data.name, colour: data.color, priority: -20,
           meta: `${(position.length() / LY_PER_AU).toFixed(2)} AU from Sun`
         });
+      }
+      for (const planet of planets) {
+        if (!obscured(planet.anchor, discs, panels)) labels.push(planet);
       }
     }
 
@@ -162,6 +177,12 @@ export class LabelOverlay {
       occupied.push(rect);
       active.add(button);
       button.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
+      if (label.type === 'planet') {
+        const line = button.querySelector<HTMLElement>('.planet-leader')!;
+        const leader = planetLeader(label.anchor, rect);
+        line.style.width = `${leader.length}px`;
+        line.style.transform = `translate(${leader.x}px, ${leader.y}px) rotate(${leader.angle}rad)`;
+      }
     }
     for (const button of this.buttons.values()) {
       if (!active.has(button) && !button.hidden) button.hidden = true;

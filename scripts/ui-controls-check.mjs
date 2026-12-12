@@ -28,6 +28,17 @@ export async function checkUIControls(page) {
     const sol = () => document.querySelector('.star-label[data-id="sol"]:not([hidden])');
     const planets = () => document.querySelector('.planet-label:not([hidden])');
     check(sol() && planets() && !byId('planet-nav').hidden, 'Sol and planetary navigation are present together');
+    // With the map's enlarged bodies, Mercury's centre is behind the Sun
+    // while the Earth passes in front of it at this date and heading.
+    const date = engine.simulationDate;
+    engine.setSimulationDate(new Date('2026-12-12T13:45:00Z')); snap();
+    const label = id => document.querySelector(`.planet-label[data-id="${id}"]:not([hidden])`);
+    check(!label('mercury') && label('earth') && document.querySelector('[data-planet="mercury"]'),
+      'occulted planet labels disappear while foreground labels and navigation remain available');
+    const leader = label('earth').querySelector('.planet-leader');
+    check(leader.offsetWidth > 0 && getComputedStyle(leader).pointerEvents === 'none',
+      'planet labels point at their targets without intercepting scene input');
+    engine.setSimulationDate(date); snap();
     click('chk-planet-labels'); snap();
     check(sol() && !planets(), 'planet names switch off independently');
     click('chk-star-labels'); click('chk-planet-labels'); snap();

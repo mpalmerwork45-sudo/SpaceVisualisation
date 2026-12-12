@@ -257,6 +257,10 @@ and periodic corrections. The figure and rotation constants come from the
 
 Planet navigation and non-overlapping labels open a sunlit inspection view with
 diameter, orbital period, inclination and current computed heliocentric distance.
+Short lines connect each visible name to its planet. If a nearer body or a
+panel hides a planet’s centre, its name disappears. The planet remains
+available through the Solar System bar and search. These alignments use the
+enlarged display radii and cannot predict eclipses.
 The date in the Solar System bar opens the UTC date and playback controls. The
 clock starts paused at the present date. Play advances the approximate Keplerian
 orbits at the selected number of days per second. Today pauses at the present
