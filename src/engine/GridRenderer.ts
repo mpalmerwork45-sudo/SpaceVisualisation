@@ -50,6 +50,8 @@ export class GridRenderer {
   public get ringsVisible() { return this.ringsGroup.visible; }
 
   public updateGrid(viewMode: ViewMode, _planeAlignment: PlaneAlignment) {
+    // Preserve the two switches when temporarily leaving the map.
+    this.group.visible = viewMode !== 'realistic';
     const mode = viewMode === 'logarithmic' ? viewMode : 'linear';
     if (mode === this.ringMode) return;
     this.createDistanceRings(mode);

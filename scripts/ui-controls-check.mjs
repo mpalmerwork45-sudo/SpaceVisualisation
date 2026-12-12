@@ -44,7 +44,17 @@ export async function checkUIControls(page) {
     check(grid.gridMesh.visible && grid.axisLines.visible && !grid.ringsVisible, 'the grid has its own control');
     click('chk-rings'); click('chk-grid');
     check(!grid.gridMesh.visible && !grid.axisLines.visible && grid.ringsVisible, 'rings can be shown without axes');
-    click('chk-rings');
+    click('btn-mode-log'); snap();
+    check(grid.group.visible && grid.ringsVisible && !grid.gridVisible &&
+      byId('chk-rings').checked && byId('planet-nav').hidden && engine.cameraRadius > 100,
+      'the logarithmic map frames local stars and honours layer choices');
+    click('btn-mode-real'); snap();
+    check(!grid.group.visible && !byId('chk-rings').checked && !byId('chk-grid').checked,
+      'the sky hides all map geometry and switches');
+    click('btn-mode-easy'); snap();
+    check(grid.group.visible && grid.ringsVisible && !grid.gridVisible &&
+      byId('chk-rings').checked && !byId('chk-grid').checked,
+      'returning to a physical map restores the layers');
     click('btn-mode-real'); snap();
     check(byId('planet-nav').hidden && !byId('map-layers-note').hidden &&
       ['chk-planet-orbits','chk-planet-labels','chk-grid','chk-rings'].every(id => byId(id).disabled),

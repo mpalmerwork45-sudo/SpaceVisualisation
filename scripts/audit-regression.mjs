@@ -672,6 +672,20 @@ try {
           `6: ${panel.className} fits and scrolls at ${innerWidth} × ${innerHeight}`);
       }
       navigation.open = false; orientation.open = false;
+      if (innerWidth === 390) {
+        click('btn-mode-real'); search('Scorpius'); snap();
+        const entry = document.getElementById('detail-modal');
+        const outline = engine.constellationRenderer.group.children.find(line => line.userData.constellationData.id === 'scorpius');
+        const position = outline.geometry.getAttribute('position');
+        const top = document.querySelector('.top-controls').getBoundingClientRect().bottom;
+        const bottom = entry.getBoundingClientRect().top;
+        check(entry.textContent.includes('Distance range from Sol') && Array.from({length: position.count}, (_, i) => {
+          const point = new THREE.Vector3().fromBufferAttribute(position, i).project(engine.camera);
+          const y = (1 - point.y) * innerHeight / 2;
+          return y > top && y < bottom && Math.abs(point.x) < 1;
+        }).every(Boolean), 'a tall constellation fits between the phone toolbar and distance facts');
+        click('chk-constellations'); click('btn-close-modal'); click('btn-view-sol'); snap();
+      }
       search('Earth'); snap();
       const modal = document.getElementById('detail-modal').getBoundingClientRect();
       check(modal.left >= 0 && modal.right <= innerWidth && modal.bottom <= innerHeight,'6: detail panel fits the viewport and scrolls vertically');

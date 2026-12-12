@@ -11,7 +11,7 @@ import { GALACTIC_CENTRE_KPC, LY_PER_KPC } from './GalacticSkyModel';
 import { angularDiameterToWorldSize, frameRotation, galacticFrameQuaternion, inwardViewDirection, orbitOffset, scaleDistance, viewDirectionToOrbitAngles, ViewMode } from '../utils/coordinates';
 import { StarData, STARS_CATALOG } from '../data/stars';
 import { DeepSpaceObjectData } from '../data/deepSpace';
-import { ConstellationData, CONSTELLATIONS } from '../data/constellations';
+import { ConstellationData, CONSTELLATIONS, outlineStars } from '../data/constellations';
 import { KeplerianElements, LY_PER_AU } from '../utils/ephemeris';
 import { selectableObjects } from './ObjectPicking';
 
@@ -113,6 +113,10 @@ export class SpaceEngine {
   public get lookingAway() { return !!this.lookAngles; }
   private catalogueFocus: { type: SelectedObjectType; id: string } | null = null;
 
+  public get focusedConstellationId() {
+    return !this.lookingAway && this.catalogueFocus?.type === 'constellation' ? this.catalogueFocus.id : null;
+  }
+
   private isDragging: boolean = false;
   private suppressClick = false;
   private pointers = new Map<number, THREE.Vector2>();
@@ -122,6 +126,8 @@ export class SpaceEngine {
   public onHoverObject?: (hovered: ObjectSelection | null, screenPos: { x: number; y: number }) => void;
   public onRenderFrame?: () => void;
   public onStateChange?: () => void;
+  /** Fractions of the half-screen available around the centre for an outline. */
+  public outlineBounds?: () => { right: number; top: number; bottom: number };
 
   private clock: THREE.Clock;
   private simulationTime = Date.now();
@@ -285,10 +291,15 @@ export class SpaceEngine {
   /** Observer elevation around a focus, or sightline altitude in the sky. */
   public setOrbitElevation(degrees: number) {
     if (!Number.isFinite(degrees)) return;
-    this.lookAngles = null;
     this.activePreset = null;
     const elevation = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(degrees, -90, 90));
-    this.targetCameraPhi = HALF_PI + (this.viewMode === 'realistic' ? elevation : -elevation);
+    if (this.viewMode === 'realistic' && this.lookAngles) {
+      this.lookAngles.phi = HALF_PI + elevation;
+      this.updateCameraPosition();
+    } else {
+      this.lookAngles = null;
+      this.targetCameraPhi = HALF_PI + (this.viewMode === 'realistic' ? elevation : -elevation);
+    }
     this.onStateChange?.();
   }
 
@@ -306,16 +317,13 @@ export class SpaceEngine {
   }
 
   public setViewMode(mode: ViewMode) {
-    const previousMode = this.viewMode;
-    if (mode === previousMode) return;
+    if (mode === this.viewMode) return;
     const heading = this.camera.getWorldDirection(new THREE.Vector3());
     const focus = this.catalogueFocus;
     this.viewMode = mode;
     this.focusedPlanetId = null;
     this.activePreset = null;
     this.targetCameraFov = 55;
-    this.gridRenderer.setRingsVisible(mode !== 'realistic');
-    this.gridRenderer.setGridVisible(mode !== 'realistic');
     if (mode === 'realistic') this.setObservationMode('darkAdaptedEye');
     this.rebuildAllData();
 
@@ -326,8 +334,12 @@ export class SpaceEngine {
       this.aimSky(heading, 55);
     } else if (selection) this.frameObject(selection);
     else if (mode === 'realistic') this.aimSky(heading, 55);
-    else if (previousMode === 'realistic') {
-      this.aimOrbit(new THREE.Vector3(), 25);
+    else {
+      // A physical orbit radius (in particular, planetary zoom) has no
+      // counterpart in a logarithmic map. Frame the solar neighbourhood
+      // along the existing heading when no catalogue object sets the scale.
+      const radius = this.inspectionDistance(scaleDistance(50, mode), 0.86);
+      this.aimOrbit(new THREE.Vector3(), radius);
       this.setTargetViewDirection(heading);
     }
 
@@ -519,13 +531,15 @@ export class SpaceEngine {
     if (type === 'constellation') {
       const data = CONSTELLATIONS.find(item => item.id === id);
       if (!data) return null;
-      const ids = new Set(data.lines.flat());
-      const positions = STARS_CATALOG.filter(star => ids.has(star.id))
-        .map(star => this.starRenderer.calculateStarPosition(star, this.viewMode, this.planeAlignment));
+      const positions = this.constellationPositions(data);
       const position = positions.reduce((sum, point) => sum.add(point), new THREE.Vector3()).divideScalar(positions.length || 1);
       return { type, data, position };
     }
     return null;
+  }
+
+  private constellationPositions(data: ConstellationData) {
+    return outlineStars(data).map(star => this.starRenderer.calculateStarPosition(star, this.viewMode, this.planeAlignment));
   }
 
   public rebuildAllData() {
@@ -625,9 +639,13 @@ export class SpaceEngine {
     this.focusedPlanetId = null;
     this.activePreset = null;
 
+    if (type === 'constellation') {
+      this.frameConstellation(data, position);
+      return;
+    }
     const angularSize = type === 'deepSpace' ? data.galaxy?.majorArcmin ?? data.angularSizeArcmin : 0;
     if (this.viewMode === 'realistic') {
-      const fov = type === 'deepSpace' ? this.skyObjectFov(angularSize) : type === 'constellation' ? 35 : 12;
+      const fov = type === 'deepSpace' ? this.skyObjectFov(angularSize) : 12;
       this.aimSky(position, fov);
       return;
     }
@@ -659,7 +677,34 @@ export class SpaceEngine {
       this.setTargetViewDirection(position);
       return;
     }
-    this.aimOrbit(position, Math.max(type === 'constellation' ? 15 : 10, position.length() * 0.5));
+    this.aimOrbit(position, Math.max(10, position.length() * 0.5));
+  }
+
+  /** Face the outline from Sol's side. In a physical map its stars span
+   * different depths, so fit each endpoint to the perspective frustum. */
+  private frameConstellation(data: ConstellationData, centre: THREE.Vector3) {
+    const sky = this.viewMode === 'realistic';
+    const { theta, phi } = viewDirectionToOrbitAngles(centre);
+    const view = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(phi - HALF_PI, HALF_PI - theta, this.targetCameraRoll, 'YXZ')
+    ).invert();
+    const slope = Math.tan(THREE.MathUtils.degToRad(INSPECTION_FOV / 2));
+    const bounds = this.outlineBounds?.() ?? { right: 0.75, top: 0.75, bottom: 0.75 };
+    let required = 0;
+    for (const point of this.constellationPositions(data)) {
+      if (!sky) point.sub(centre);
+      point.applyQuaternion(view);
+      const halfWidth = this.camera.aspect * (point.x < 0 ? 0.75 : bounds.right);
+      const halfHeight = point.y > 0 ? bounds.top : bounds.bottom;
+      const extent = Math.max(Math.abs(point.x) / halfWidth, Math.abs(point.y) / halfHeight);
+      required = Math.max(required, sky ? extent / -point.z : point.z + extent / slope);
+    }
+    if (sky) {
+      this.aimSky(centre, 2 * THREE.MathUtils.radToDeg(Math.atan(required)));
+    } else {
+      this.aimOrbit(centre, required);
+      this.setTargetViewDirection(centre);
+    }
   }
 
   private clearFocus() {
@@ -682,7 +727,7 @@ export class SpaceEngine {
     this.targetCameraTarget.set(0, 0, 0);
     this.targetCameraRadius = SKY_CAMERA_RADIUS;
     this.setTargetViewDirection(direction);
-    this.targetCameraFov = THREE.MathUtils.clamp(fieldOfViewDeg, 0.05, 75);
+    this.targetCameraFov = THREE.MathUtils.clamp(fieldOfViewDeg, 0.05, 90);
   }
 
   /** Focus an extended catalogue object at a useful multiple of its angular size. */
@@ -1002,7 +1047,7 @@ export class SpaceEngine {
 
     this.starRenderer.animate(this.camera);
     this.updateEyeAdaptation(deltaSeconds);
-    this.constellationRenderer.animate(elapsedTime);
+    this.constellationRenderer.animate(elapsedTime, this.focusedConstellationId);
     this.solSystemRenderer.animate(elapsedTime);
     this.deepSpaceRenderer.animate(elapsedTime, this.camera, this.viewMode);
 

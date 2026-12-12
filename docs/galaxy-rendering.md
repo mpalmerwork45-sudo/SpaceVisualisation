@@ -165,6 +165,14 @@ the current mode and frame. Switching modes reframes the focused catalogue objec
 at the new distance or angular scale. Spectral filters persist through rebuilds. Explicit search reveals
 a filtered-out star by clearing the incompatible filter. Brown dwarfs group L/T/Y.
 
+When there is no selected object, changing between distance scales frames
+the 50 light-year neighbourhood along the current heading. Map grid and ring
+settings survive a visit to the angular sky. Constellation searches fit the
+outline from the direction of Sol, taking individual stellar depths and
+screen proportions into account. The details show the range of distances
+for the stars that define the pattern. Compare the angular sky with the
+linear map to see how the pattern changes as you orbit it.
+
 Startup and the Sol Planetary Zoom preset centre on Sol at 0.0003 ly (~19 AU),
 looking directly toward the Galactic centre (l=0°, b=0°). Startup uses
 Galactic navigation. Solar System reset and planet inspection keep the chosen

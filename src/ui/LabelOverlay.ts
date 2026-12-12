@@ -89,11 +89,15 @@ export class LabelOverlay {
       }
     }
 
+    let outline: Set<string> | undefined;
     if (constellationRenderer.group.visible) {
       for (const line of constellationRenderer.group.children) {
         const { constellationData: data, centroid } = line.userData;
         const anchor = project(centroid);
-        if (anchor) labels.push({ type: 'constellation', id: data.id, name: data.name, anchor, priority: -10 });
+        if (!anchor) continue;
+        const selected = data.id === this.engine.focusedConstellationId;
+        if (selected) outline = new Set(data.lines.flat());
+        labels.push({ type: 'constellation', id: data.id, name: data.name, anchor, priority: selected ? -18 : -10 });
       }
     }
     const stars: Label[] = [];
@@ -107,7 +111,7 @@ export class LabelOverlay {
       const distance = Math.hypot(anchor.x - width / 2, anchor.y - height / 2);
       stars.push({
         type: 'star', id, name: data.name, anchor,
-        priority: sol ? -30 : data.mag * 2 + 5 * distance / width,
+        priority: sol ? -30 : data.mag * 2 + 5 * distance / width + (outline && !outline.has(id) ? 20 : 0),
         meta: sol ? 'Solar System' : `${data.mag} mag · ${data.dist.toLocaleString()} ly`
       });
     }
@@ -147,11 +151,12 @@ export class LabelOverlay {
       if (button.hidden) button.hidden = false;
       return { label, button };
     });
+    this.container.classList.toggle('viewing-outline', !!outline);
     const measured = candidates.map(({ label, button }) => ({
       label, button, w: button.offsetWidth, h: button.offsetHeight
     }));
     for (const { label, button, w, h } of measured) {
-      if (active.size >= 15) break;
+      if (active.size >= (outline ? width < 700 ? 5 : 9 : 15)) break;
       const rect = placeLabel(label.anchor, w, h, bounds, occupied);
       if (!rect) continue;
       occupied.push(rect);

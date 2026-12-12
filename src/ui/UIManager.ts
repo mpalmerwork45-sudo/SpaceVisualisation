@@ -4,6 +4,7 @@ import { getSpectralCssColor } from '../utils/coordinates';
 import { AudioEngine } from './AudioEngine';
 import { LabelOverlay } from './LabelOverlay';
 import { projectHorizon } from './planeGuides';
+import { outlineStars } from '../data/constellations';
 import { PLANET_APPEARANCE } from '../data/planetAppearance';
 import { Vector3 } from 'three';
 import { matchesSpectralFilter } from '../engine/StarRenderer';
@@ -43,6 +44,7 @@ export class UIManager {
 
     this.bindEngineCallbacks();
     this.engine.onStateChange = () => this.syncEngineControls();
+    this.engine.outlineBounds = () => this.outlineBounds();
     this.syncEngineControls();
 
     this.engine.onRenderFrame = () => {
@@ -82,7 +84,7 @@ export class UIManager {
           <!-- VIEW MODE SELECTOR -->
           <div class="control-group">
             <span class="group-label">Sky View Mode:</span>
-            <button id="btn-mode-easy" class="btn-mode active" title="Easy-to-read layout with 50 ly distance rings">
+            <button id="btn-mode-easy" class="btn-mode active" title="Physical distances from Sol with enlarged markers for stars and planets">
               ✨ Easy-to-Read 3D
             </button>
             <button id="btn-mode-log" class="btn-mode" title="Logarithmic distance compression showing local stars, nebulae and Andromeda on one map">
@@ -304,6 +306,22 @@ export class UIManager {
     this.bindUIEvents();
   }
 
+  /** Space available to a centred outline after allowing for the controls
+   * and the catalogue entry beside the view (or below it on phones). */
+  private outlineBounds() {
+    const { clientWidth: width, clientHeight: height } = this.uiContainer;
+    const top = this.uiContainer.querySelector('.top-controls')!.getBoundingClientRect().bottom;
+    const panel = this.modalElem.getBoundingClientRect();
+    const bottom = this.uiContainer.querySelector('.spectral-filter-bar')!.getBoundingClientRect().top;
+    const available = (room: number, size: number) => Math.min(0.75, Math.max(0.24, 2 * (room - 14) / size - 1));
+    const beside = panel.width > 0 && panel.left > width / 2;
+    return {
+      top: available(height - top, height),
+      right: beside ? available(panel.left, width) : 0.75,
+      bottom: available(!beside && panel.height ? panel.top : bottom, height)
+    };
+  }
+
   private updatePlaneGuides() {
     const { camera, planeAlignment } = this.engine;
     const { clientWidth: width, clientHeight: height } = this.uiContainer;
@@ -416,10 +434,10 @@ export class UIManager {
       button.title = sky ? `Look at altitude ${angle}°` : `Orbit the current focus at an elevation of ${angle}°`;
     });
     const rings = document.getElementById('chk-rings') as HTMLInputElement;
-    rings.checked = this.engine.gridRenderer.ringsVisible;
+    rings.checked = !sky && this.engine.gridRenderer.ringsVisible;
     rings.disabled = sky;
     const grid = document.getElementById('chk-grid') as HTMLInputElement;
-    grid.checked = this.engine.gridRenderer.gridVisible;
+    grid.checked = !sky && this.engine.gridRenderer.gridVisible;
     grid.disabled = sky;
     this.syncPlanetControls();
     (document.getElementById('chk-planet-orbits') as HTMLInputElement).checked = this.engine.solSystemRenderer.orbitsVisible;
@@ -800,6 +818,11 @@ export class UIManager {
     if (type === 'constellation') {
       this.engine.setSpectralFilter('ALL');
       this.engine.constellationRenderer.setVisible(true);
+      // Lay out the details first so the camera fits the entire outline
+      // in the exposed area of the map.
+      this.showDetailModal(selection);
+      this.engine.focusObject(type, id);
+      return;
     }
     this.engine.focusObject(type, id);
     const current = this.engine.resolveSelection(type, id);
@@ -940,7 +963,11 @@ export class UIManager {
         }
       } else {
         kind = 'Constellation';
-        facts.push(stat('Stars in outline', new Set(data.lines.flat()).size), stat('Line segments', data.lines.length));
+        const distances = outlineStars(data).map(star => star.dist);
+        const format = (distance: number) => distance.toLocaleString(undefined, { maximumFractionDigits: 1 });
+        facts.push(stat('Stars in outline', distances.length),
+          stat('Distance range from Sol', `${format(Math.min(...distances))}–${format(Math.max(...distances))} ly`));
+        description = 'Realistic Sky shows the pattern from Sol. Orbit it in 3D to see how far apart the stars are.';
       }
 
       content.innerHTML = `
@@ -955,8 +982,8 @@ export class UIManager {
         <div class="modal-actions"><button id="btn-fly-focus" class="btn-action">🎯 Center Camera View</button></div>
       `;
       document.getElementById('btn-fly-focus')!.addEventListener('click', () => {
-        this.engine.focusObject(type, data.id);
         this.modalElem.classList.add('hidden');
+        this.engine.focusObject(type, data.id);
       });
     }
     this.modalElem.classList.remove('hidden');

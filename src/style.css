@@ -216,6 +216,15 @@ canvas {
   margin-top: -1px;
 }
 
+/* Let constellation lines and their endpoints show through the space around names. */
+.viewing-outline .star-label {
+  background: #070e19a8;
+  backdrop-filter: none;
+  padding: 2px 6px;
+  border-color: transparent;
+  box-shadow: none;
+}
+
 /* CONSTELLATION TITLE BADGES */
 .constellation-label {
   position: absolute;

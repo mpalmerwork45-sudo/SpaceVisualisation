@@ -1,7 +1,14 @@
+import { STARS_CATALOG } from './stars';
+
 export interface ConstellationData {
   id: string;
   name: string;
   lines: [string, string][]; // Pairs of star IDs
+}
+
+export function outlineStars(data: ConstellationData) {
+  const ids = new Set(data.lines.flat());
+  return STARS_CATALOG.filter(star => ids.has(star.id));
 }
 
 export const CONSTELLATIONS: ConstellationData[] = [

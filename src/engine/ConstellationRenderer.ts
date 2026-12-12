@@ -5,7 +5,7 @@ import { ViewMode } from '../utils/coordinates';
 
 export class ConstellationRenderer {
   public group: THREE.Group;
-  private lineMaterials: THREE.LineBasicMaterial[] = [];
+  private lineMaterials = new Map<string, THREE.LineBasicMaterial>();
 
   constructor() {
     this.group = new THREE.Group();
@@ -30,7 +30,7 @@ export class ConstellationRenderer {
       }
     }
     this.lineMaterials.forEach(m => m.dispose());
-    this.lineMaterials = [];
+    this.lineMaterials.clear();
 
     CONSTELLATIONS.forEach((constellation) => {
       const positions: number[] = [];
@@ -63,7 +63,7 @@ export class ConstellationRenderer {
           blending: THREE.AdditiveBlending
         });
 
-        this.lineMaterials.push(material);
+        this.lineMaterials.set(constellation.id, material);
 
         const lineSegments = new THREE.LineSegments(geometry, material);
         lineSegments.renderOrder = 999; // Render on top of scene
@@ -76,12 +76,13 @@ export class ConstellationRenderer {
     });
   }
 
-  public animate(timeSec: number) {
+  public animate(timeSec: number, focus: string | null = null) {
     if (!this.group.visible) return;
     // Gentle glow pulse for constellation lines
     const pulseOpacity = 0.65 + 0.20 * Math.sin(timeSec * 2.0);
-    this.lineMaterials.forEach(mat => {
-      mat.opacity = pulseOpacity;
+    const highlighted = focus && this.lineMaterials.has(focus);
+    this.lineMaterials.forEach((mat, id) => {
+      mat.opacity = highlighted ? (id === focus ? 0.95 : 0.2) : pulseOpacity;
     });
   }
 }

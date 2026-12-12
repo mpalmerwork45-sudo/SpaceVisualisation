@@ -7,6 +7,7 @@ import { StarRenderer } from './StarRenderer';
 import { SolSystemRenderer } from './SolSystemRenderer';
 import { DeepSpaceRenderer } from './DeepSpaceRenderer';
 import { ConstellationRenderer } from './ConstellationRenderer';
+import { CONSTELLATIONS } from '../data/constellations';
 import { STARS_CATALOG } from '../data/stars';
 
 // Exercise the real preset logic without requiring a WebGL context.
@@ -296,6 +297,72 @@ describe('frame and catalogue state regressions', () => {
       }
     }
     engine.solSystemRenderer.dispose();
+  });
+
+  it('switches between map scales at a useful radius without a catalogue focus', () => {
+    const engine = cameraHarness();
+    engine.setPresetViewpoint('sol_center');
+    settle(engine);
+    const heading = engine.camera.getWorldDirection(new THREE.Vector3());
+    engine.setViewMode('logarithmic');
+    expect(engine.cameraRadius).toBeGreaterThan(150);
+    expect(engine.solSystemRenderer.group.visible).toBe(false);
+    expect(engine.camera.getWorldDirection(new THREE.Vector3()).angleTo(heading)).toBeLessThan(1e-7);
+    engine.setViewMode('linear');
+    expect(engine.cameraRadius).toBeGreaterThan(100);
+    expect(engine.cameraRadius).toBeLessThan(130);
+    expect(engine.cameraTarget.length()).toBe(0);
+    expect(engine.camera.getWorldDirection(new THREE.Vector3()).angleTo(heading)).toBeLessThan(1e-7);
+  });
+
+  it('changes sky altitude on the current meridian after turning around', () => {
+    const engine = cameraHarness();
+    engine.viewMode = 'realistic';
+    engine.focusSkyDirection(new THREE.Vector3(2, 1, -1));
+    settle(engine);
+    const direction = () => engine.camera.getWorldDirection(new THREE.Vector3());
+    const meridian = () => direction().setY(0).normalize();
+    const initial = direction();
+    engine.turnAround180();
+    const before = meridian();
+    engine.setOrbitElevation(-45);
+    settle(engine);
+    expect(direction().y).toBeCloseTo(-Math.SQRT1_2, 10);
+    expect(meridian().distanceTo(before)).toBeLessThan(1e-10);
+    engine.returnToFocus();
+    expect(direction().distanceTo(initial)).toBeLessThan(1e-10);
+  });
+
+  it.each(['galactic','ecliptic'] as const)('fits catalogue outlines in the %s frame', frame => {
+    const engine = cameraHarness();
+    engine.starRenderer = new StarRenderer();
+    engine.planeAlignment = frame;
+    engine.targetCameraRoll = 0;
+    for (const mode of ['linear', 'logarithmic', 'realistic'] as const) {
+      engine.viewMode = mode;
+      for (const aspect of [1.6, 0.46]) {
+        engine.camera.aspect = aspect;
+        engine.camera.updateProjectionMatrix();
+        for (const item of CONSTELLATIONS) {
+          engine.focusObject('constellation', item.id);
+          settle(engine);
+          engine.camera.updateMatrixWorld();
+          const ids = new Set(item.lines.flat());
+          const stars = STARS_CATALOG.filter(star => ids.has(star.id));
+          const tag = [item.id, mode, aspect].join(' ');
+          let extent = 0;
+          for (const star of stars) {
+            const point = engine.starRenderer.calculateStarPosition(star, mode, frame)
+              .applyMatrix4(engine.camera.matrixWorldInverse);
+            expect(point.z, tag).toBeLessThan(0);
+            point.applyMatrix4(engine.camera.projectionMatrix);
+            extent = Math.max(extent, Math.abs(point.x), Math.abs(point.y));
+          }
+          expect(extent, tag).toBeGreaterThan(0.73);
+          expect(extent, tag).toBeLessThan(1);
+        }
+      }
+    }
   });
 
   it('frames a compact nebula and an extended galaxy on the shorter viewport axis', () => {
