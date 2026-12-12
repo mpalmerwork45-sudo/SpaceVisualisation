@@ -173,7 +173,7 @@ export class UIManager {
             </button>
             <div id="sound-controls" class="sound-controls" hidden>
               <label>Volume <input id="sound-volume" type="range" min="0" max="100" value="35" aria-label="Soundtrack volume" /><output id="sound-volume-value">35%</output></label>
-              <label title="Adds a colder, more dissonant undertone">Intensity <input id="sound-intensity" type="range" min="0" max="100" value="45" aria-label="Soundtrack intensity" /></label>
+              <label title="Adds a colder, more dissonant undertone">Intensity <input id="sound-intensity" type="range" min="0" max="100" value="45" aria-label="Soundtrack intensity" /><output id="sound-intensity-value">45%</output></label>
             </div>
 
             <button id="btn-exposure" class="btn-icon" title="Eye exposure adapts to bright foreground objects. Enhanced exposure keeps a brighter, fixed setting." aria-pressed="false">
@@ -655,7 +655,9 @@ export class UIManager {
       document.getElementById('sound-volume-value')!.textContent = `${value}%`;
     });
     document.getElementById('sound-intensity')!.addEventListener('input', event => {
-      this.audioEngine.setIntensity(Number((event.target as HTMLInputElement).value)/100);
+      const value = (event.target as HTMLInputElement).valueAsNumber;
+      this.audioEngine.setIntensity(value / 100);
+      document.getElementById('sound-intensity-value')!.textContent = `${value}%`;
     });
     window.addEventListener('pagehide', () => {
       this.audioEngine.dispose();

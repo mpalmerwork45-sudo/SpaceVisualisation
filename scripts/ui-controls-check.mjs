@@ -109,3 +109,68 @@ export async function checkUIControls(page) {
       'the planetary switches return with the Solar System');
   });
 }
+
+/** Meter the live Web Audio graph without relying on a physical sound device. */
+export async function checkSound(page) {
+  const press = selector => page.locator(selector).click({ timeout: 6000 });
+  await press('#navigation-options > summary');
+  await page.evaluate(async () => {
+    const source = performance.getEntriesByType('resource').find(r => r.name.includes('/src/ui/AudioEngine.ts'));
+    const { AudioEngine } = await import(source.name);
+    const toggle = AudioEngine.prototype.toggleAudio;
+    AudioEngine.prototype.toggleAudio = function() {
+      window.sound = this;
+      AudioEngine.prototype.toggleAudio = toggle;
+      return toggle.call(this);
+    };
+  });
+  await press('#btn-audio');
+  await page.waitForFunction(() => !document.getElementById('btn-audio').disabled);
+  await page.evaluate(() => {
+    check(sound.isPlaying && sound.ctx.state === 'running' && !document.getElementById('sound-controls').hidden,
+      'Soundtrack starts the audio graph and reveals both sliders');
+    window.audioContext = sound.ctx;
+    window.meter = sound.ctx.createAnalyser();
+    sound.master.connect(meter);
+    window.samples = new Float32Array(meter.fftSize);
+    window.changeSound = (control, value) => {
+      const el = document.getElementById('sound-' + control);
+      el.valueAsNumber = value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    changeSound('volume', 52);
+    changeSound('intensity', 74);
+    check(document.getElementById('sound-volume-value').textContent === '52%' &&
+      document.getElementById('sound-intensity-value').textContent === '74%' && sound.intensity === .74,
+      'both soundtrack readouts follow their sliders');
+  });
+  await page.waitForFunction(() => {
+    meter.getFloatTimeDomainData(samples);
+    return sound.master.gain.value > .45 && samples.some(x => Math.abs(x) > 0.0001);
+  }, null, { timeout: 7000 });
+  await page.evaluate(() => {
+    check(samples.every(x => Number.isFinite(x) && Math.abs(x) < 1), 'the master output produces a finite, unclipped signal');
+    // Simulate an AudioParam with only the original cancellation API.
+    Object.defineProperty(sound.master.gain, 'cancelAndHoldAtTime', { value: undefined });
+    changeSound('volume', 0);
+    changeSound('intensity', 45);
+  });
+  await page.waitForFunction(() => sound.master.gain.value < .01, null, { timeout: 6000 });
+  await page.evaluate(() => {
+    check(sound.volume === 0 && sound.intensity === .45, 'volume can fade to silence without cancelAndHoldAtTime');
+    changeSound('volume', 35);
+  });
+  await press('#btn-audio');
+  await page.waitForFunction(() => audioContext.state === 'closed', null, { timeout: 6000 });
+  await page.evaluate(() => {
+    check(!sound.isPlaying && !sound.scheduler && sound.retiring.size === 0 &&
+      document.getElementById('btn-audio').ariaPressed === 'false' && document.getElementById('sound-controls').hidden,
+      'sound fades out, releases its context and returns the controls to Off');
+    delete window.sound;
+    delete window.audioContext;
+    delete window.meter;
+    delete window.samples;
+    delete window.changeSound;
+  });
+  await press('#navigation-options > summary');
+}
