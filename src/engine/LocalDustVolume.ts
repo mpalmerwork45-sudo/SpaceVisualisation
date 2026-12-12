@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import {
-  DUST_CLOUDS, DUST_GRID, DUST_HEIGHT, DUST_INNER_END, DUST_LOG_RANGE, DUST_OUTER_START, DUST_WIDTH
+  DUST_GRID, DUST_INNER_END, DUST_LOG_RANGE, DUST_OUTER_START, DUST_PLANE
 } from './LocalDustGrid';
 
 export function localDustUniforms() {
   return {
     uLocalDust: { value: null as THREE.DataArrayTexture | null }, uSurveyReady: { value: false },
-    uLocalDustClouds: { value: null as THREE.DataArrayTexture | null }, uCloudsReady: { value: false }
+    uLocalDustPlane: { value: null as THREE.DataArrayTexture | null }, uPlaneReady: { value: false },
+    uDustStructure: { value: null as THREE.DataTexture | null }, uStructureReady: { value: false }
   };
 }
 
@@ -14,11 +15,22 @@ export function localDustUniforms() {
 export class LocalDustVolume {
   public readonly uniforms = localDustUniforms();
   private pending?: Promise<boolean>;
+  private useDetail = true;
   private abort = new AbortController();
+
+  constructor(private maxTextureSize = 4096) {}
+
+  public get loading() { return this.pending !== undefined; }
+
+  public get detailEnabled() { return this.useDetail; }
+  public set detailEnabled(value: boolean) {
+    this.useDetail = value;
+    this.uniforms.uStructureReady.value = value && !!this.uniforms.uDustStructure.value;
+  }
 
   public load(): Promise<boolean> {
     if (this.abort.signal.aborted) return Promise.resolve(false);
-    if (this.uniforms.uCloudsReady.value) return Promise.resolve(true);
+    if (this.uniforms.uPlaneReady.value && this.uniforms.uDustStructure.value) return Promise.resolve(true);
     return this.pending ??= this.loadSurveys().finally(() => { this.pending = undefined; });
   }
 
@@ -27,15 +39,51 @@ export class LocalDustVolume {
       if (!this.uniforms.uSurveyReady.value) {
         await this.loadTexture(false);
       }
-      await this.loadTexture(true);
+      // Either refinement can work with the all-sky atlas on its own.
+      // Wait for both, including on failure, so retries never duplicate a download.
+      const results = await Promise.allSettled([
+        this.uniforms.uPlaneReady.value || this.loadTexture(true),
+        this.uniforms.uDustStructure.value || this.loadStructure()
+      ]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
     } catch (error) {
       if (!this.abort.signal.aborted) console.warn('Could not load a Galactic dust survey.', error);
     }
     return this.uniforms.uSurveyReady.value;
   }
 
-  private async loadTexture(clouds: boolean) {
-    const file = clouds ? 'local-dust-clouds.bin' : 'local-dust-edenhofer.bin';
+  private async loadStructure() {
+    const signal = this.abort.signal;
+    const response = await fetch(import.meta.env.BASE_URL + 'data/planck-structure.bin', { signal });
+    if (!response.ok) throw new Error(`Planck data request failed (${response.status})`);
+    let pixels = new Uint8Array(await response.arrayBuffer());
+    signal.throwIfAborted();
+    if (pixels.length !== 4096 * 768) throw new Error('Unexpected Planck data length');
+    // The WebGL 2 minimum texture width is 2048. Downsample in place on
+    // those devices. A neutral pair stays neutral in the log encoding.
+    let width = 4096, height = 768;
+    if (this.maxTextureSize < width) {
+      for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
+        const i = y * width + x;
+        pixels[(y * width / 2 + x) / 2] = Math.round((pixels[i] + pixels[i+1] + pixels[i+width] + pixels[i+width+1]) / 4);
+      }
+      width /= 2;
+      height /= 2;
+      pixels = pixels.slice(0, width * height);
+    }
+    const texture = new THREE.DataTexture(pixels, width, height, THREE.RedFormat, THREE.UnsignedByteType);
+    texture.name = 'Planck GNILC relative dust structure';
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    this.uniforms.uDustStructure.value = texture;
+    this.uniforms.uStructureReady.value = this.useDetail;
+  }
+
+  private async loadTexture(plane: boolean) {
+    const file = plane ? 'local-dust-plane.bin' : 'local-dust-edenhofer.bin';
     const url = import.meta.env.BASE_URL + 'data/' + file;
     const signal = this.abort.signal;
     signal.throwIfAborted();
@@ -49,24 +97,27 @@ export class LocalDustVolume {
       const grid = await new Promise<Uint16Array>((resolve, reject) => {
         rejectAborted = () => reject(new Error('Dust map load cancelled'));
         signal.addEventListener('abort', rejectAborted, { once: true });
-        worker.onmessage = (event: MessageEvent<ArrayBuffer>) => resolve(new Uint16Array(event.data));
+        worker.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
+          if (typeof data === 'string') reject(new Error(data));
+          else resolve(new Uint16Array(data));
+        };
         worker.onerror = event => reject(new Error(event.message));
-        worker.postMessage({ packed, clouds }, [packed]);
+        worker.postMessage({ packed, plane }, [packed]);
       });
       signal.throwIfAborted();
-      // Array layers support the refined 512-wide footprint on WebGL 2 devices
-      // with a 256-texel limit for 3D textures. Each layer is one radial bin.
-      const texture = new THREE.DataArrayTexture(grid, clouds ? DUST_CLOUDS.width : DUST_WIDTH,
-        clouds ? DUST_CLOUDS.height : DUST_HEIGHT, DUST_GRID.radius * (clouds ? DUST_CLOUDS.regions.length : 1));
+      // 2D array layers work on WebGL 2 devices with a 256-texel 3D limit.
+      const { longitude, latitude } = plane ? DUST_PLANE : DUST_GRID;
+      const texture = new THREE.DataArrayTexture(grid, longitude, latitude, DUST_GRID.radius);
+      texture.name = plane ? 'Edenhofer Galactic plane' : 'Edenhofer all sky';
       texture.format = THREE.RGFormat;
       texture.type = THREE.HalfFloatType;
-      texture.wrapS = clouds ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+      texture.wrapS = THREE.RepeatWrapping;
       texture.minFilter = texture.magFilter = THREE.LinearFilter;
       texture.needsUpdate = true;
-      const { uLocalDustClouds, uCloudsReady, uLocalDust, uSurveyReady } = this.uniforms;
-      if (clouds) {
-        uLocalDustClouds.value = texture;
-        uCloudsReady.value = true;
+      const { uLocalDustPlane, uPlaneReady, uLocalDust, uSurveyReady } = this.uniforms;
+      if (plane) {
+        uLocalDustPlane.value = texture;
+        uPlaneReady.value = true;
       } else {
         uLocalDust.value = texture;
         uSurveyReady.value = true;
@@ -82,25 +133,23 @@ export class LocalDustVolume {
     this.uniforms.uLocalDust.value?.dispose();
     this.uniforms.uLocalDust.value = null;
     this.uniforms.uSurveyReady.value = false;
-    this.uniforms.uLocalDustClouds.value?.dispose();
-    this.uniforms.uLocalDustClouds.value = null;
-    this.uniforms.uCloudsReady.value = false;
+    this.uniforms.uLocalDustPlane.value?.dispose();
+    this.uniforms.uLocalDustPlane.value = null;
+    this.uniforms.uPlaneReady.value = false;
+    this.uniforms.uDustStructure.value?.dispose();
+    this.uniforms.uDustStructure.value = null;
+    this.uniforms.uStructureReady.value = false;
   }
-}
-
-// Unit vectors of cones enclosing each survey footprint, for march sampling.
-function cloudDirection(region: typeof DUST_CLOUDS.regions[number]) {
-  const lon = THREE.MathUtils.degToRad(region.lon + DUST_CLOUDS.longitudeSpan / 2);
-  const lat = THREE.MathUtils.degToRad(region.lat + DUST_CLOUDS.latitudeSpan / 2);
-  return `vec3(${Math.cos(lon)*Math.cos(lat)}, ${Math.sin(lat)}, ${-Math.sin(lon)*Math.cos(lat)})`;
 }
 
 /** Physical origin and all integration distances are heliocentric Galactic kpc. */
 export const LOCAL_DUST_GLSL = /* glsl */ `
   uniform highp sampler2DArray uLocalDust;
   uniform bool uSurveyReady;
-  uniform highp sampler2DArray uLocalDustClouds;
-  uniform bool uCloudsReady;
+  uniform highp sampler2DArray uLocalDustPlane;
+  uniform bool uPlaneReady;
+  uniform highp sampler2D uDustStructure;
+  uniform bool uStructureReady;
   const float dustNear = ${DUST_GRID.nearKpc};
   const float dustFar = ${DUST_GRID.farKpc};
   const float dustInnerEnd = ${DUST_INNER_END};
@@ -113,23 +162,27 @@ export const LOCAL_DUST_GLSL = /* glsl */ `
     float longitude = dot(p.xz,p.xz) > 0.0 ? atan(-p.z,p.x) : 0.0;
     return vec2(longitude / 6.28318530718, latitude / 3.14159265359 + 0.5);
   }
+  // Relative angular contrast in the full column, with no distance
+  // information. Sample it at the heliocentric coordinates of the dust,
+  // never at the observer's screen coordinates. Fade at the survey cut.
+  float dustStructure(vec2 uv, float angularWidth) {
+    float v = (uv.y - 0.5) * (2048.0 / 768.0);
+    if (!uStructureReady || abs(v) >= 0.5) return 1.0;
+    float footprint = angularWidth * float(textureSize(uDustStructure, 0).x) / 6.28318530718;
+    float lod = log2(max(1.0,footprint));
+    float code = textureLod(uDustStructure, vec2(uv.x, v + 0.5), lod).r;
+    float factor = exp2((code * 255.0 - 128.0) / 80.0);
+    return mix(factor, 1.0, smoothstep(0.40, 0.5, abs(v)));
+  }
   // Interpolate both differential density and the cumulative column with the
   // same angular weight, so finite source distances stay continuous at seams.
   vec2 surveySamples(vec2 uv, float bin) {
-    if (uCloudsReady) {
-      vec2 lb = vec2(fract(uv.x)*360.0, (uv.y - 0.5)*180.0);
-      bool coalsack = lb.x > 180.0;
-      vec2 origin = coalsack ? vec2(${DUST_CLOUDS.regions[0].lon}.0,${DUST_CLOUDS.regions[0].lat}.0)
-                             : vec2(${DUST_CLOUDS.regions[1].lon}.0,${DUST_CLOUDS.regions[1].lat}.0);
-      vec2 span = vec2(${DUST_CLOUDS.longitudeSpan}.0, ${DUST_CLOUDS.latitudeSpan}.0);
-      vec2 offset = lb - origin;
-      vec2 edges = min(offset, span - offset);
-      float weight = smoothstep(0.0, 1.4, min(edges.x, edges.y));
-      if (weight > 0.0) {
-        vec2 cloud = textureLod(uLocalDustClouds,vec3(offset/span,bin + (coalsack ? 0.0 : dustBins)),0.0).rg;
-        if (weight >= 1.0) return cloud;
-        return mix(textureLod(uLocalDust,vec3(uv,bin),0.0).rg, cloud, weight);
-      }
+    float latitude = (uv.y - 0.5)*180.0;
+    const float edge = ${DUST_PLANE.halfSpanDeg.toFixed(1)};
+    if (uPlaneReady && abs(latitude) < edge) {
+      vec2 plane = textureLod(uLocalDustPlane, vec3(uv.x, latitude/(2.0*edge) + 0.5, bin), 0.0).rg;
+      if (abs(latitude) <= edge - 3.0) return plane;
+      return mix(plane, textureLod(uLocalDust,vec3(uv,bin),0.0).rg, smoothstep(edge-3.0,edge,abs(latitude)));
     }
     return textureLod(uLocalDust,vec3(uv,bin),0.0).rg;
   }
@@ -165,11 +218,9 @@ export const LOCAL_DUST_GLSL = /* glsl */ `
     // A nearly tangential ray can sweep many angular texels inside one radial layer.
     float angle = impact > 0.000001 ? atan((hi-lo)*impact,impact*impact+lo*hi) : 0.0;
     float samplesPerRadian = 40.0;
-    if (uCloudsReady && angle > 0.004) {
+    if (uPlaneReady && angle > 0.004) {
       vec3 midDir = normalize(closest + ray * (0.5*(lo+hi)));
-      float cone = cos(min(3.14159, radians(18.0) + angle));
-      if (max(dot(midDir,${cloudDirection(DUST_CLOUDS.regions[0])}),
-              dot(midDir,${cloudDirection(DUST_CLOUDS.regions[1])})) >= cone) samplesPerRadian = 250.0;
+      if (abs(midDir.y) < sin(radians(${DUST_PLANE.halfSpanDeg.toFixed(1)})) + angle) samplesPerRadian = 250.0;
     }
     int count = int(clamp(ceil(angle*samplesPerRadian),1.0,80.0));
     float ds = (hi-lo)/float(count);
@@ -179,7 +230,8 @@ export const LOCAL_DUST_GLSL = /* glsl */ `
       vec3 p = closest + ray*(lo+(float(j)+0.5)*ds);
       float r = length(p);
       float weight = smoothstep(dustNear,dustInnerEnd,r)*(1.0-smoothstep(dustOuterStart,dustFar,r));
-      float density = surveySamples(dustUV(p),layer).r;
+      vec2 uv = dustUV(p);
+      float density = surveySamples(uv,layer).r * dustStructure(uv, angle/float(count));
       measured += weight*ds*vec2(density,1.0);
     }
     return measured;

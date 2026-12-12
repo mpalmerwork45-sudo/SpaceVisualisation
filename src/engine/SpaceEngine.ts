@@ -75,7 +75,7 @@ export class SpaceEngine {
   public deepSpaceRenderer: DeepSpaceRenderer;
   public gridRenderer: GridRenderer;
   public milkyWay: MilkyWayBackground;
-  private readonly localDust = new LocalDustVolume();
+  public readonly localDust: LocalDustVolume;
   public starField: StarFieldBackground;
 
   public viewMode: ViewMode = 'linear';
@@ -170,6 +170,7 @@ export class SpaceEngine {
     this.scene.add(dirLight);
 
     // 5. Astronomical Milky Way Sky Dome
+    this.localDust = new LocalDustVolume(this.renderer.capabilities.maxTextureSize);
     this.milkyWay = new MilkyWayBackground(this.localDust);
     this.milkyWay.setPlaneAlignment(this.planeAlignment);
     this.scene.add(this.milkyWay.mesh);
@@ -178,7 +179,7 @@ export class SpaceEngine {
     this.starField = new StarFieldBackground(undefined, this.localDust);
     this.starField.setPlaneAlignment(this.planeAlignment);
     this.scene.add(this.starField.points);
-    void this.localDust.load();
+    void this.loadLocalDust();
 
     // 7. Sub-renderers
     this.starRenderer = new StarRenderer(this.renderer.getPixelRatio());
@@ -375,8 +376,15 @@ export class SpaceEngine {
     this.renderer.toneMappingExposure = EYE_EXPOSURE * this.eyeGain;
   }
 
+  public async loadLocalDust() {
+    const loaded = this.localDust.load();
+    this.onStateChange?.();
+    await loaded;
+    if (!this.disposed) this.onStateChange?.();
+  }
+
   public async setMilkyWayMode(mode: MilkyWayMode) {
-    if (mode === 'render') void this.localDust.load();
+    if (mode === 'render') void this.loadLocalDust();
     await this.milkyWay.setMode(mode);
     if (!this.disposed) this.starField.points.visible = this.milkyWay.mode === 'render';
   }

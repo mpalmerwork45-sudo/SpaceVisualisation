@@ -57,6 +57,7 @@ export const GALACTIC_SKY_FRAGMENT_SHADER = /* glsl */ `
   ${RADIATIVE_TRANSFER_GLSL}
   void main() {
     vec3 ray = normalize(vDirection);
+    float rayWidth = max(length(dFdx(ray)), length(dFdy(ray)));
     vec3 colour = vec3(0.0), transmission = vec3(1.0);
     vec3 centre = vec3(${GALACTIC_CENTRE_KPC}, 0.0, 0.0);
     vec3 offset = uObserver - centre;
@@ -86,6 +87,7 @@ export const GALACTIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     // the first parsec to the physical off-axis quadrature.
     float offSunWeight = smoothstep(0.0001,0.001,length(uObserver));
     vec2 solarUV = dustUV(ray);
+    float structure = dustStructure(solarUV, rayWidth);
     vec2 lastSurvey = vec2(0.0);
     // From above/below the disc, uniform long-path steps can jump over its
     // thin dust layer, drawing false concentric rings. Spend 64 of 96 samples
@@ -143,7 +145,7 @@ export const GALACTIC_SKY_FRAGMENT_SHADER = /* glsl */ `
       vec2 measured = vec2(0.0);
       if (uSurveyReady) {
         if (offSunWeight < 1.0 && previous < dustFar && farDistance > dustNear) {
-          vec2 total = vec2(solarDustColumn(solarUV,farDistance),coveredDistance(farDistance));
+          vec2 total = vec2(solarDustColumn(solarUV,farDistance)*structure,coveredDistance(farDistance));
           measured = max(vec2(0.0),total-lastSurvey);
           lastSurvey = total;
         }

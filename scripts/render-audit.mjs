@@ -77,7 +77,7 @@ try {
   } else {
     await evaluate(`(async () => {
       const dust = auditEngine.localDust;
-      if (!await dust.load() || !dust.uniforms.uCloudsReady.value) {
+      if (!await dust.load() || !dust.uniforms.uPlaneReady.value) {
         throw new Error('The Galactic dust surveys did not load');
       }
     })()`);

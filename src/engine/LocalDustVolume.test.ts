@@ -1,90 +1,106 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { DUST_CLOUDS, DUST_GRID, DUST_HEIGHT, DUST_WIDTH, coveredRadialDistance, prepareLocalClouds, prepareLocalDust } from './LocalDustGrid';
+import { DUST_GRID, DUST_PLANE, coveredRadialDistance, prepareLocalDust, unpackPlane } from './LocalDustGrid';
 import { LocalDustVolume } from './LocalDustVolume';
 
 describe('measured Galactic extinction', () => {
-  it('keeps independent cloud columns at different distances in their own texture layers', () => {
-    const { width, height, regions } = DUST_CLOUDS;
+  it.each([true, false])('preserves independently measured cells and integrates only to the source (plane=%s)', plane => {
+    const { longitude: width, latitude: height } = plane ? DUST_PLANE : DUST_GRID;
     const { radius, nearKpc, farKpc } = DUST_GRID;
-    const size = width*height*radius;
-    const source = new Uint8Array(size*regions.length);
-    const cell = 38 * width + 53;
+    const area = width * height;
+    const source = new Uint8Array(area * radius);
+    const cells = [63 * width, 64 * width - 1]; // opposite sides of the longitude seam
     const shells = [8, 34];
-    shells.forEach((shell, region) => { source[region*size + shell*width*height + cell] = 153; });
-    const atlas = prepareLocalClouds(source);
-    const sample = (region: number, shell: number, channel: number) =>
-      THREE.DataUtils.fromHalfFloat(atlas[2*(region*size + shell*width*height + cell) + channel]);
+    shells.forEach((shell, i) => { source[shell * area + cells[i]] = 153; });
+    const atlas = prepareLocalDust(source, plane);
+    const sample = (i: number, shell: number, channel: number) =>
+      THREE.DataUtils.fromHalfFloat(atlas[2*(shell * area + cells[i]) + channel]);
     const edge = (i: number) => nearKpc*(farKpc/nearKpc)**(i/radius);
-    for (const [region,shell] of shells.entries()) {
+    for (const [i,shell] of shells.entries()) {
       const delta = coveredRadialDistance(edge(shell+1)) - coveredRadialDistance(edge(shell));
-      expect(sample(region,shell-1,1)).toBe(0);
-      expect(sample(region,shell,1)).toBeCloseTo(sample(region,shell,0)*delta,3);
-      expect(sample(region,radius-1,1)).toBe(sample(region,shell,1));
-      expect(sample(region,shell+1,0)).toBe(0);
+      expect(sample(i,shell,0)).toBeCloseTo(0.125*(2**(12*153/255)-1), 1);
+      expect(sample(i,shell-1,1)).toBe(0);
+      expect(sample(i,shell,1)).toBeCloseTo(sample(i,shell,0)*delta,3);
+      expect(sample(i,radius-1,1)).toBe(sample(i,shell,1));
+      expect(sample(i,shell+1,0)).toBe(0);
     }
+    expect(coveredRadialDistance(0.04)).toBe(0);
+    expect(coveredRadialDistance(3)).toBeCloseTo(coveredRadialDistance(farKpc),10);
+    expect(coveredRadialDistance(0.3)-coveredRadialDistance(0.2)).toBeCloseTo(0.1,10);
   });
 
-  it('retains the all-sky data when a cloud request fails and retries only the missing texture', async () => {
+  it('reconstructs byte differences across latitude and resets at each radial shell', async () => {
+    const { longitude: width, latitude: height } = DUST_PLANE;
+    const area = width * height;
+    const rows = new Uint8Array(area * DUST_GRID.radius);
+    rows[3] = 216;
+    rows[width + 3] = 50; // wraps to 10
+    rows[area + 3] = 8;
+    const gzip = new Blob([rows]).stream().pipeThrough(new CompressionStream('gzip'));
+    const decoded = await unpackPlane(await new Response(gzip).arrayBuffer());
+    expect(decoded[3]).toBe(216);
+    expect(decoded[area - width + 3]).toBe(10);
+    expect(decoded[area + 3]).toBe(8);
+    expect(decoded[area + 4]).toBe(0);
+    const truncated = new Blob(['wrong length']).stream().pipeThrough(new CompressionStream('gzip'));
+    await expect(unpackPlane(await new Response(truncated).arrayBuffer())).rejects.toThrow(/length/);
+  });
+
+  it('rejects mismatched survey sizes before expanding them', () => {
+    const empty = new Uint8Array();
+    expect(() => prepareLocalDust(empty)).toThrow(/length/);
+    expect(() => prepareLocalDust(empty, true)).toThrow(/length/);
+  });
+
+  it.each(['plane', 'structure'])('retains loaded surveys if %s fails and only retries the missing layer', async failed => {
     class MockWorker {
       onmessage?: (event: { data: ArrayBuffer }) => void;
       postMessage() { this.onmessage?.({ data: new ArrayBuffer(4) }); }
       terminate() {}
     }
     vi.stubGlobal('Worker', MockWorker);
-    const dust = new LocalDustVolume();
-    const fetch = vi.spyOn(globalThis,'fetch')
-      .mockResolvedValueOnce(new Response(new ArrayBuffer(4)))
-      .mockResolvedValueOnce(new Response(null,{status:503}))
-      .mockResolvedValueOnce(new Response(new ArrayBuffer(4)));
+    const dust = new LocalDustVolume(failed === 'structure' ? 2048 : 4096);
+    const detail = new Uint8Array(4096 * 768).fill(128);
+    let fail = true;
+    const fetch = vi.spyOn(globalThis,'fetch').mockImplementation(async url => {
+      const name = String(url);
+      if (fail && name.includes(failed)) return new Response(null, {status:503});
+      return new Response(name.includes('planck') ? detail : new Uint8Array(4));
+    });
     const warn = vi.spyOn(console,'warn').mockImplementation(() => {});
     try {
       expect(await dust.load()).toBe(true);
       const map = dust.uniforms.uLocalDust.value!;
-      expect(dust.uniforms.uCloudsReady.value).toBe(false);
+      expect(dust.uniforms.uPlaneReady.value).toBe(failed !== 'plane');
+      expect(dust.uniforms.uStructureReady.value).toBe(failed !== 'structure');
+      fail = false;
       expect(await dust.load()).toBe(true);
-      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(fetch.mock.calls.at(-1)?.[0]).toContain(failed);
       expect(dust.uniforms.uLocalDust.value).toBe(map);
-      expect(dust.uniforms.uCloudsReady.value).toBe(true);
-      const patch = dust.uniforms.uLocalDustClouds.value!;
-      expect(patch.wrapS).toBe(THREE.ClampToEdgeWrapping);
+      expect(dust.uniforms.uPlaneReady.value).toBe(true);
+      expect(dust.uniforms.uStructureReady.value).toBe(true);
+      const detailTexture = dust.uniforms.uDustStructure.value!;
+      expect(detailTexture.wrapS).toBe(THREE.RepeatWrapping);
+      expect(detailTexture.image.width).toBe(failed === 'structure' ? 2048 : 4096);
+      expect(detailTexture.image.data![0]).toBe(128);
+      const plane = dust.uniforms.uLocalDustPlane.value!;
+      expect(plane.wrapS).toBe(THREE.RepeatWrapping);
+      dust.detailEnabled = false;
+      expect(dust.uniforms.uStructureReady.value).toBe(false);
+      expect(await dust.load()).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      dust.detailEnabled = true;
+      expect(dust.uniforms.uStructureReady.value).toBe(true);
       const disposed = vi.fn();
-      patch.addEventListener('dispose', disposed);
+      plane.addEventListener('dispose', disposed);
+      detailTexture.addEventListener('dispose', disposed);
       dust.dispose();
-      expect(disposed).toHaveBeenCalledOnce();
-      expect(dust.uniforms.uCloudsReady.value).toBe(false);
+      expect(disposed).toHaveBeenCalledTimes(2);
+      expect(dust.uniforms.uPlaneReady.value).toBe(false);
+      expect(dust.uniforms.uStructureReady.value).toBe(false);
+      expect(dust.uniforms.uDustStructure.value).toBeNull();
     } finally { fetch.mockRestore(); warn.mockRestore(); vi.unstubAllGlobals(); dust.dispose(); }
-  });
-  it('conserves the measured voxel mean while subdividing a cloud, and integrates only to the source distance', () => {
-    const { longitude: nx, latitude: ny, radius: nz, nearKpc, farKpc } = DUST_GRID;
-    const source = new Uint8Array(nx*ny*nz);
-    const x = 215, y = 63, k = 23;
-    source[(k*ny+y)*nx+x] = 135;
-    const grid = prepareLocalDust(source);
-    const at = (dx: number, dy: number, z: number, channel: number) => {
-      const index = ((z*DUST_HEIGHT + y*2+dy)*DUST_WIDTH + x*2+dx)*2 + channel;
-      return THREE.DataUtils.fromHalfFloat(grid[index]);
-    };
-    const density = 0.125*(2**(12*135/255)-1);
-    let weighted = 0, sum = 0;
-    const children = [];
-    const lo = nearKpc*(farKpc/nearKpc)**(k/nz);
-    const hi = nearKpc*(farKpc/nearKpc)**((k+1)/nz);
-    for (let dy=0; dy<2; dy++) for (let dx=0; dx<2; dx++) {
-      const area = Math.cos(Math.PI*((y*2+dy+0.5)/DUST_HEIGHT-0.5));
-      const d = at(dx,dy,k,0);
-      weighted += area*d;
-      sum += area;
-      children.push(d);
-      expect(at(dx,dy,k-1,1)).toBe(0);
-      expect(at(dx,dy,k,1)).toBeCloseTo(d*(hi-lo),3);
-      expect(at(dx,dy,k+1,1)).toBe(at(dx,dy,k,1));
-    }
-    expect(new Set(children).size).toBeGreaterThan(1);
-    expect(weighted/sum).toBeCloseTo(density,2);
-    expect(coveredRadialDistance(0.04)).toBe(0);
-    expect(coveredRadialDistance(3)).toBeCloseTo(coveredRadialDistance(farKpc),10);
-    expect(coveredRadialDistance(0.3)-coveredRadialDistance(0.2)).toBeCloseTo(0.1,10);
   });
 
   it('retains analytic rendering after a failed request and allows a later load', async () => {

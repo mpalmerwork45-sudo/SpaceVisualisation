@@ -8,7 +8,10 @@ export async function checkSurveySky(page, output) {
   const { image, ...results } = await page.evaluate(async ({ planck, gaia }) => {
     const e = window.engine;
     check(await e.localDust.load(), 'the bundled local extinction volume loads');
-    check(e.localDust.uniforms.uCloudsReady.value, 'both high-resolution 3D cloud patches are available');
+    check(e.localDust.uniforms.uPlaneReady.value, 'the high-resolution 3D Galactic plane is available');
+    check(e.localDust.uniforms.uStructureReady.value, 'Planck dust detail is available on the default render');
+    const detailControl = document.getElementById('chk-dust-detail');
+    check(detailControl.checked && !detailControl.disabled, 'Fine dust detail is enabled after the survey loads');
     const { MilkyWayBackground } = await import('/src/engine/MilkyWayBackground.ts');
     const { GALACTIC_CENTRE_KPC, LY_PER_KPC } = await import('/src/engine/GalacticSkyModel.ts');
     const { LOCAL_DUST_GLSL } = await import('/src/engine/LocalDustVolume.ts');
@@ -98,6 +101,35 @@ export async function checkSurveySky(page, output) {
     try {
       renderer.setSize(width, height, false);
       renderer.toneMappingExposure = 1.25;
+      // Exercise the same UI control used for visual comparisons. Measure the
+      // mean and neighbour-to-neighbour log light difference, before display.
+      const stats = ({w,h,values}) => {
+        let mean = 0, difference = 0;
+        const green = index => Math.max(1e-6, fromHalf(values[4*index+1]));
+        for (let i = 0; i < w*h; i++) {
+          const value = green(i);
+          mean += value;
+          if (i % w) difference += Math.log(value/green(i-1))**2;
+          if (i >= w) difference += Math.log(value/green(i-w))**2;
+        }
+        return { mean: mean/(w*h), rms: Math.sqrt(difference/(2*w*h-w-h)) };
+      };
+      pose(origin,direction(0,3),18);
+      const fine = stats(radiance());
+      detailControl.click();
+      const survey = stats(radiance());
+      check(!e.localDust.uniforms.uStructureReady.value && e.localDust.uniforms.uPlaneReady.value,
+        'switching off Planck detail retains the full 3D dust survey');
+      detailControl.click();
+      check(fine.rms > survey.rms*1.03 && Math.abs(fine.mean/survey.mean-1) < 0.1,
+        'fine structure increases local contrast while keeping the mean central field brightness within 10%');
+      check(stats(radiance()).rms === fine.rms, 'switching detail on reproduces the original sky without moving');
+      pose(new THREE.Vector3(0,2,0),direction(1,0),18);
+      const outside = radiance();
+      detailControl.click();
+      check(radiance().values.every((v,i)=>v===outside.values[i]),
+        'sightlines outside the local volume receive no projected foreground pattern');
+      detailControl.click();
       pose(origin, line, 12);
       const sol = radiance();
       scene.add(skyStars.points);
@@ -204,6 +236,12 @@ export async function checkSurveySky(page, output) {
         return flux;
       }
       const foreground = starFlux(0.12), behind = starFlux(0.35);
+      const nearby = starFlux(0.04);
+      detailControl.click();
+      const behindSurvey = starFlux(0.35);
+      check(starFlux(0.04) === nearby && nearby > 0 && behindSurvey !== behind,
+        'dust detail affects a star beyond the cloud and leaves a foreground star alone');
+      detailControl.click();
       check(foreground > 0 && behind < foreground * 0.9,
         'a star behind the measured Coalsack is dimmer than the same star at 120 pc');
 
@@ -231,8 +269,8 @@ export async function checkSurveySky(page, output) {
       check(core.g<adjacent.g && core.bp/core.rp<adjacent.bp/adjacent.rp &&
         core.modelGreen<adjacent.modelGreen && core.modelBlueRed<adjacent.modelBlueRed,
         'Gaia and the optical model both show a dimmer, redder Coalsack core than the adjacent field');
-      return { planckColumnR, planckLightR, gaiaBrightnessR, gaiaColourR, fields: measured, coalsackGreen,
-        coalsackStarGreen: { foreground, behind }, image: sheet.toDataURL('image/png').split(',')[1] };
+      return { fine, survey, planckColumnR, planckLightR, gaiaBrightnessR, gaiaColourR, fields: measured, coalsackGreen,
+        coalsackStarGreen: { foreground, behind, behindSurvey }, image: sheet.toDataURL('image/png').split(',')[1] };
     } finally {
       renderer.setRenderTarget(null);
       renderer.setSize(originalSize.x,originalSize.y,false);

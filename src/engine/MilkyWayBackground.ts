@@ -35,7 +35,8 @@ export class MilkyWayBackground {
 
   private readonly armTexture = createGalacticArmTexture(GALACTIC_CENTRE_KPC);
   private surveyReady = false;
-  private cloudsReady = false;
+  private planeReady = false;
+  private structureReady = false;
 
   constructor(localDust?: LocalDustVolume) {
     this.texture = new THREE.Texture();
@@ -142,8 +143,9 @@ export class MilkyWayBackground {
     if (viewMode !== 'linear') observer.set(0, 0, 0);
     camera.updateMatrixWorld();
     const ready = this.integrationMaterial.uniforms.uSurveyReady.value as boolean;
-    const cloudsReady = this.integrationMaterial.uniforms.uCloudsReady.value as boolean;
-    if (!this.dirty && this.surveyReady === ready && this.cloudsReady === cloudsReady && this.lastView.equals(camera.matrixWorld) &&
+    const planeReady = this.integrationMaterial.uniforms.uPlaneReady.value as boolean;
+    const structureReady = this.integrationMaterial.uniforms.uStructureReady.value as boolean;
+    if (!this.dirty && this.surveyReady === ready && this.planeReady === planeReady && this.structureReady === structureReady && this.lastView.equals(camera.matrixWorld) &&
         this.lastProjection.equals(camera.projectionMatrix) && this.lastObserver.equals(observer)) return;
 
     this.integrationMesh.position.copy(camera.position);
@@ -158,7 +160,8 @@ export class MilkyWayBackground {
       renderer.autoClear = previousAutoClear;
     }
     this.surveyReady = ready;
-    this.cloudsReady = cloudsReady;
+    this.planeReady = planeReady;
+    this.structureReady = structureReady;
     this.lastView.copy(camera.matrixWorld);
     this.lastProjection.copy(camera.projectionMatrix);
     this.lastObserver.copy(observer);

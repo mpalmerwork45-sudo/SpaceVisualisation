@@ -5,6 +5,7 @@ the pinned source, coordinate system, units and decoding.
 """
 
 import argparse
+import gzip
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,7 @@ SAMPLES = 8  # quadrature points along each angular axis of a target pixel
 EDGES_PC = np.geomspace(69.0, 1250.0, DEPTH + 1)
 TAU_PER_E = 2.8 * np.log(10.0) / 2.5  # paper section 7, A(540 nm) = 2.8 E
 TARGET = Path(__file__).resolve().parents[2] / "public/data/local-dust-edenhofer.bin"
-CLOUD_TARGET = TARGET.with_name("local-dust-clouds.bin")
+BAND_TARGET = TARGET.with_name("local-dust-plane.bin")
 
 
 @dataclass(frozen=True)
@@ -35,9 +36,8 @@ class Field:
 
 
 ALL_SKY = Field("All sky", 256, 128, 0, 360, -90, 90)
-# Region order is also the order of the 64-layer slabs in the cloud asset.
-CLOUDS = (Field("Coalsack", 128, 96, 288, 316, -12, 8),
-          Field("Cygnus Rift", 128, 96, 64, 92, -8, 12))
+# Match the survey's ~0.23 degree angular resolution across the entire plane.
+PLANE = Field("Galactic plane", 1536, 128, 0, 360, -15, 15)
 
 
 def angular_footprints(healpix, field):
@@ -71,7 +71,7 @@ def read_release(hdus):
 def prepare_field(raw, boundaries, field):
     healpix = HEALPix(nside=256, order="nested")
     footprints = angular_footprints(healpix, field)
-    # A small region only needs its own HEALPix columns from the full survey.
+    # The plane only needs its own HEALPix columns from the full survey.
     if field != ALL_SKY:
         occupied, remap = np.unique(footprints, return_inverse=True)
         raw = raw[:, occupied]
@@ -97,7 +97,7 @@ def prepare_field(raw, boundaries, field):
         raise ValueError("Invalid differential extinction in survey")
     encoded, decoded_column = encode_and_validate(result, reference_column, field)
     if field != ALL_SKY:
-        validate_cloud_projection(healpix, occupied, column * TAU_PER_E, decoded_column, field)
+        validate_plane_projection(healpix, occupied, column * TAU_PER_E, decoded_column, field)
     return encoded
 
 
@@ -130,39 +130,52 @@ def encode_and_validate(density, reference_column, field):
     return encoded.tobytes(order="C"), column
 
 
-def validate_cloud_projection(healpix, native_ids, native_columns, image, field):
-    """Sample the encoded cloud column at the original HEALPix centres."""
+def validate_plane_projection(healpix, native_ids, native_columns, image, field):
+    """Sample the encoded plane column at the original HEALPix centres."""
     lon, lat = healpix.healpix_to_lonlat(native_ids)
     lon, lat = lon.deg, lat.deg
     # The runtime mixes in the all-sky atlas along this peripheral strip.
-    interior = ((lon > field.lon_min + 1.4) & (lon < field.lon_max - 1.4) &
-                (lat > field.lat_min + 1.4) & (lat < field.lat_max - 1.4))
+    interior = (lat > field.lat_min + 3) & (lat < field.lat_max - 3)
     x = (lon[interior] - field.lon_min) * field.width / (field.lon_max - field.lon_min) - 0.5
     y = (lat[interior] - field.lat_min) * field.height / (field.lat_max - field.lat_min) - 0.5
-    ix, iy = x.astype(int), y.astype(int)
+    ix, iy = np.floor(x).astype(int), np.floor(y).astype(int)
     dx, dy = x - ix, y - iy
-    lower = image[iy, ix] * (1 - dx) + image[iy, ix + 1] * dx
-    upper = image[iy + 1, ix] * (1 - dx) + image[iy + 1, ix + 1] * dx
+    next_x = (ix + 1) % field.width
+    lower = image[iy, ix] * (1 - dx) + image[iy, next_x] * dx
+    upper = image[iy + 1, ix] * (1 - dx) + image[iy + 1, next_x] * dx
     projected = lower * (1 - dy) + upper * dy
     native = native_columns[interior]
     rms = np.sqrt(np.mean((projected - native) ** 2))
     correlation = np.corrcoef(projected, native)[0, 1]
     print(f"Native-pixel check across {len(native)} sightlines: RMS tau error {rms:.4f}, r={correlation:.4f}")
     if not correlation > 0.99:
-        raise ValueError("Projected cloud structure disagrees with the native HEALPix columns")
+        raise ValueError("Projected plane structure disagrees with the native HEALPix columns")
+
+
+def pack_plane(data):
+    """Delta code adjacent latitudes within a shell, then gzip losslessly."""
+    pixels = np.frombuffer(data, dtype=np.uint8).reshape(DEPTH, PLANE.height, PLANE.width)
+    deltas = np.diff(pixels, axis=1, prepend=np.uint8(0))
+    packed = gzip.compress(deltas.tobytes(), compresslevel=6, mtime=0)
+    restored = np.frombuffer(gzip.decompress(packed), dtype=np.uint8).reshape(pixels.shape)
+    if not np.array_equal(restored.cumsum(axis=1, dtype=np.uint8), pixels):
+        raise ValueError("Dust plane packing changed the measurements")
+    print(f"Unpacked SHA-256: {hashlib.sha256(data).hexdigest()}")
+    return packed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Edenhofer v1.0.2 mean_and_std_healpix.fits")
-    parser.add_argument("--clouds", action="store_true", help="prepare the two native-resolution cloud regions")
+    parser.add_argument("--plane", action="store_true", help="prepare the high-resolution Galactic plane")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    target = args.output or (CLOUD_TARGET if args.clouds else TARGET)
-    fields = CLOUDS if args.clouds else (ALL_SKY,)
+    target = args.output or (BAND_TARGET if args.plane else TARGET)
     with fits.open(args.source, memmap=True) as hdus:
         raw, boundaries = read_release(hdus)
-        data = b"".join(prepare_field(raw, boundaries, field) for field in fields)
+        data = prepare_field(raw, boundaries, PLANE if args.plane else ALL_SKY)
+    if args.plane:
+        data = pack_plane(data)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     print(f"{hashlib.sha256(data).hexdigest()}  {target}")

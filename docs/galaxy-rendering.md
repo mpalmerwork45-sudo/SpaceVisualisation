@@ -98,11 +98,21 @@ outside the Galaxy work too. Logarithmic and angular-sky modes use Sol's
 physical sightlines.
 The local dust density comes from Edenhofer et al.'s three-dimensional
 extinction reconstruction, from 69 to 1,250 pc around Sol. The all-sky
-volume has 64 radial shells. A worker adds deterministic structure in Galactic
-coordinates and preserves each parent cell's area-weighted mean density.
-Higher-resolution volumes for the Coalsack and Cygnus Rift sample the native
-survey at about 0.22° and retain all 64 distances. The renderer blends the
-regional volumes into the all-sky data at their edges.
+volume and the high-resolution plane share 64 radial shells. Between
+latitudes −12° and +12° the renderer uses the finer grid for every Galactic
+longitude, including across the Galactic centre. It blends into the all-sky
+volume between 12° and 15° from the plane. A worker converts the measured
+densities into a two-channel texture that also stores the integrated column
+to the far edge of each shell.
+
+**Explore & settings → Dust & galaxy data → Fine dust detail** adds small
+angular fluctuations derived from Planck 353 GHz dust opacity. This
+optional refinement changes local contrast within the 3D survey. Planck's
+map integrates along the full line of sight. Assigning this texture to the
+nearby dust is a visual approximation and can associate a distant feature
+with a nearby cloud. Turn it off to inspect the unmodulated 3D reconstruction.
+The all-sky volume loads first. The plane and detail textures then load
+independently. The panel reports missing layers and offers a retry.
 [Survey credit, reconstruction and error measurements](../public/data/local-dust.md)
 
 The stellar light and the 100,000 finite-distance synthetic stars sample the
@@ -268,15 +278,17 @@ Vite dev server.
 The browser audit also saves `milky-way.png` from the exterior search view
 and `survey-sky.png` from matched camera headings at Sol, 35 pc sideways and
 350 pc along the Coalsack sightline. Its JSON report includes the following
-independent comparisons.
+comparisons and rendering checks.
 
 - **Planck**. The 96 × 64 reference tile uses the Planck Collaboration's GNILC
   353 GHz dust opacity from release R2.01. The audit registers it to the same
-  perspective rays as the local volume. Each column image uses its own log
+  perspective rays as the local volume with Planck detail excluded from
+  the local column. Each column image uses its own log
   stretch. The Planck column includes the whole Galaxy, while Edenhofer's
   column ends at 1.25 kpc. Their spatial correlation is modest across this
   field. The report separately records the correlation with diffuse light,
-  which also depends on the distribution of emitting stars.
+  which includes the optional Planck refinement and so is not an independent
+  test of the model.
   [Planck analysis](https://arxiv.org/abs/1605.09387) ·
   [IRSA map and FITS header](https://irsa.ipac.caltech.edu/data/Planck/release_2/all-sky-maps/previews/COM_CompMap_Dust-GNILC-Model-Opacity_2048_R2.01/header.txt)
 - **Gaia**. Ten fixed half-degree-radius apertures use the sum of observed
@@ -287,9 +299,13 @@ independent comparisons.
   radiance. The renderer uses illustrative RGB passbands and relative
   brightness, with Gaia serving as an observational comparison.
   [Gaia DR3 source data and attribution](https://doi.org/10.17876/gaia/dr.3/1)
-- **Foreground stars**. The audit renders the same synthetic point at 120 pc
-  and 350 pc toward the Coalsack, holding its intrinsic display flux fixed.
-  The more distant point dims behind the cloud.
+- **Foreground stars**. The audit renders the same synthetic point at 40,
+  120 and 350 pc toward the Coalsack, holding its intrinsic display flux
+  fixed. The most distant point dims behind the cloud. Toggling the Planck
+  detail leaves the 40 pc star and rays entirely outside the volume unchanged.
+- **Local contrast**. The suite compares the mean and pixel differences in
+  the same central field with the fine detail enabled and disabled. It checks
+  that finer structure appears without a large change in mean brightness.
 
 The two reference files live under `scripts/data/references`. They are used
 offline by the browser checks. To rebuild them, use Python 3.11 or later with

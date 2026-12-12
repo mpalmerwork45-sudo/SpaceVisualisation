@@ -115,6 +115,9 @@ canvas {
 }
 
 .galaxy-sources summary { cursor: pointer; }
+.galaxy-sources[open] { max-width: 100%; }
+#dust-controls { margin: 10px 0; }
+#dust-status { color: #eac797; }
 .galaxy-sources p { margin: 5px 0; }
 .galaxy-sources a { color: #b5d9ed; }
 

@@ -164,7 +164,17 @@ export class UIManager {
               Galaxy: Render
             </button>
             <details class="galaxy-sources">
-              <summary>Galaxy data</summary>
+              <summary>Dust &amp; galaxy data</summary>
+              <div id="dust-controls">
+                <label class="toggle-switch">
+                  <input type="checkbox" id="chk-dust-detail" checked aria-describedby="dust-note">
+                  <span class="slider"></span>
+                  <span class="toggle-label">Fine dust detail</span>
+                </label>
+                <p id="dust-note">Use <a href="https://irsa.ipac.caltech.edu/data/Planck/release_2/all-sky-maps/foregrounds.html" target="_blank" rel="noopener noreferrer">Planck GNILC</a> opacity to refine the shape of nearby clouds. Cloud distances come from the 3D map.</p>
+                <p id="dust-status" role="status"></p>
+                <button id="btn-retry-dust" class="btn-icon" hidden>Retry dust data</button>
+              </div>
               <p>Milky Way dust from <a href="https://zenodo.org/records/10658339" target="_blank" rel="noopener noreferrer">Edenhofer et al.</a>
                 (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>), resampled in 3D.</p>
               <p>Spiral arms from <a href="https://arxiv.org/abs/1910.03357" target="_blank" rel="noopener noreferrer">Reid et al.</a></p>
@@ -347,6 +357,25 @@ export class UIManager {
     playButton.classList.toggle('active', this.engine.simulationPlaying);
     (document.getElementById('simulation-speed') as HTMLSelectElement).value = String(this.engine.simulationSpeed);
     this.updateSimulationReadout();
+    this.syncDustControls();
+  }
+
+  private syncDustControls() {
+    const dust = this.engine.localDust;
+    const { uSurveyReady, uPlaneReady, uDustStructure } = dust.uniforms;
+    const complete = uPlaneReady.value && !!uDustStructure.value;
+    const detail = document.getElementById('chk-dust-detail') as HTMLInputElement;
+    document.getElementById('dust-controls')!.hidden = this.engine.milkyWay.mode === 'photo';
+    detail.checked = dust.detailEnabled;
+    detail.disabled = !uDustStructure.value;
+    document.getElementById('btn-retry-dust')!.hidden = dust.loading || complete;
+    const status = document.getElementById('dust-status')!;
+    status.hidden = complete;
+    const message = dust.loading ? 'Loading dust surveys…'
+      : !uSurveyReady.value ? 'Using modelled dust. Survey data unavailable.'
+      : !uPlaneReady.value ? 'Using the lower-resolution all-sky map.'
+      : 'Using the 3D map. Planck detail unavailable.';
+    if (!complete && status.textContent !== message) status.textContent = message;
   }
 
   private updateSimulationReadout() {
@@ -527,6 +556,11 @@ export class UIManager {
       document.getElementById('sound-controls')!.hidden = true;
     });
 
+    document.getElementById('chk-dust-detail')!.addEventListener('change', event => {
+      this.engine.localDust.detailEnabled = (event.target as HTMLInputElement).checked;
+    });
+    document.getElementById('btn-retry-dust')!.addEventListener('click', () => void this.engine.loadLocalDust());
+
     const btnExposure = document.getElementById('btn-exposure')!;
     document.querySelectorAll<HTMLButtonElement>('[data-planet]').forEach(button => {
       button.addEventListener('click', () => this.selectAndFocus('planet', button.dataset.planet!));
@@ -605,6 +639,7 @@ export class UIManager {
     button.textContent = photo ? 'Galaxy: Photo' : 'Galaxy: Render';
     button.setAttribute('aria-pressed', String(photo));
     document.getElementById('sky-credit')!.classList.toggle('hidden', !photo);
+    this.syncDustControls();
   }
 
   private handleSearch(query: string) {

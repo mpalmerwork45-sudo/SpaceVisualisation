@@ -1,7 +1,11 @@
-import { prepareLocalClouds, prepareLocalDust } from './LocalDustGrid';
+import { prepareLocalDust, unpackPlane } from './LocalDustGrid';
 
-self.onmessage = ({ data }: MessageEvent<{ packed: ArrayBuffer; clouds: boolean }>) => {
-  const prepare = data.clouds ? prepareLocalClouds : prepareLocalDust;
-  const grid = prepare(new Uint8Array(data.packed));
-  self.postMessage(grid.buffer, { transfer: [grid.buffer] });
+self.onmessage = async ({ data }: MessageEvent<{ packed: ArrayBuffer; plane: boolean }>) => {
+  try {
+    const source = data.plane ? await unpackPlane(data.packed) : new Uint8Array(data.packed);
+    const grid = prepareLocalDust(source, data.plane);
+    self.postMessage(grid.buffer, { transfer: [grid.buffer] });
+  } catch (error) {
+    self.postMessage(String(error));
+  }
 };

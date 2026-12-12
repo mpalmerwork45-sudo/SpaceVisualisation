@@ -1,6 +1,6 @@
 # Local Milky Way dust extinction
 
-The all-sky atlas and two higher-resolution cloud regions use the posterior mean in
+The all-sky atlas and the higher-resolution Galactic plane use the posterior mean in
 *A parsec-scale Galactic 3D dust map out to 1.25 kpc from the Sun*, by Gordian
 Edenhofer, Catherine Zucker, Philipp Frank, Andrew K. Saydjari, Joshua S.
 Speagle, Douglas Finkbeiner and Torsten Enßlin. The source is the v1.0.2
@@ -41,61 +41,91 @@ distance outwards. Values represent cell centres. Decode a byte `b` as
 For a heliocentric point `(x,y,z)` in the app’s Galactic frame, use
 `l = atan2(-z,x)` and `b_lat = asin(y/r)`.
 
-## Coalsack and Cygnus Rift
+## Galactic plane
 
-`local-dust-clouds.bin` retains more of the native survey's angular detail
-through all 64 distance shells. Each region has 128 longitude cells and 96
-latitude cells, about 0.22° × 0.21° per cell. A native NSIDE 256 HEALPix
-pixel has an area equivalent to a square about 0.23° on a side.
+`local-dust-plane.bin` covers all 360° of Galactic longitude and latitudes
+from −15° to +15° in 1,536 × 128 cells per shell. This gives 0.234375° on
+each axis, close to the area-equivalent side of a native NSIDE 256 pixel
+(about 0.23°). It wraps in longitude just like the all-sky atlas. Use it
+at full strength within 12° of the plane. Smoothly interpolate into the
+coarser volume over the outer 3° on either side. Both maps describe the
+same material.
 
-| Region index | Galactic longitude edges | Galactic latitude edges |
-| --- | --- | --- |
-| 0 · Coalsack | 288° to 316° | −12° to +8° |
-| 1 · Cygnus Rift | 64° to 92° | −8° to +12° |
+The plane file contains gzip-compressed unsigned 8-bit differences. After
+decompression, reshape to 64 × 128 × 1,536 and take the cumulative sum
+modulo 256 along latitude within each shell. The resulting 12,582,912
+bytes use the all-sky density formula, sample order and radial boundaries.
+A worker builds a two-channel half-float texture with density and cumulative
+optical depth. The numerical checks below precede the radial edge taper
+and the optional Planck refinement.
 
-The 1,572,864-byte file stores the 64 Coalsack layers first and the 64
-Cygnus Rift layers second. Within each layer, longitude increases fastest,
-then latitude. The cloud and all-sky files use the same radial boundaries and
-byte encoding. They represent the same dust at two angular resolutions. A
-renderer can blend between the two estimates at each region's boundary.
+All 196,608 plane sightlines conserve the rebinned source integral before
+quantization. For optical depths above 0.05, quantization changes the column
+by 0.19% at the median and 0.79% at the 99th percentile. The peak density
+is 358.29 per kpc. Sampling the bilinearly interpolated result at the centres
+of 162,816 original HEALPix pixels within ±12° gives an RMS optical-depth
+error of 0.0479 and a Pearson correlation of 0.9979 against the native
+integrals. This measures how well the conversion retains the reconstruction.
 
-Each cloud texel averages 8 × 8 equal-solid-angle samples of the original
-HEALPix map. For all 24,576 cloud sightlines the radial reduction preserves
-the native integral to floating-point precision. Quantization changes the
-column by less than 0.80% at the 99th percentile in both regions, for
-directions with optical depth above 0.05.
-
-As a separate spatial check, we evaluated the decoded, bilinearly
-interpolated columns at the centres of the original HEALPix pixels at least
-1.4° inside each boundary. The reference is the original HEALPix density at
-each centre integrated from 69 to 1,250 pc, before the runtime radial taper.
-
-| Region | Native sightlines | All-sky atlas RMS error in τV | Cloud atlas RMS error in τV |
+| Plane pixel | Native optical depth | Decoded optical depth | Strongest radial shell |
 | --- | ---: | ---: | ---: |
-| Coalsack | 8,223 | 0.1302 | 0.0321 |
-| Cygnus Rift | 8,223 | 0.2654 | 0.0617 |
+| Coalsack (303°, −1°) | 1.388 | 1.390 | 195–205 pc |
+| Cygnus (78°, +2°) | 2.224 | 2.213 | 953–997 pc |
+| Galactic centre (0°, 0°) | 1.723 | 1.723 | 156–163 pc |
+
+## Optional angular structure
+
+`planck-structure.bin` is a modified data product derived from the
+Planck Collaboration's GNILC 353 GHz dust optical-depth map, R2.01,
+distributed by NASA/IPAC IRSA. Based on observations obtained with Planck,
+an ESA science mission with instruments and contributions directly funded
+by ESA Member States, NASA and Canada.
+[Planck analysis](https://arxiv.org/abs/1605.09387) ·
+[IRSA archive](https://irsa.ipac.caltech.edu/data/Planck/release_2/all-sky-maps/foregrounds.html) ·
+[Source FITS](https://irsa.ipac.caltech.edu/data/Planck/release_2/all-sky-maps/maps/component-maps/foregrounds/COM_CompMap_Dust-GNILC-Model-Opacity_2048_R2.01.fits)
+
+The conversion samples `TAU353` at nine equal-solid-angle points per
+cell in a 4,096 × 768 grid spanning all longitudes and latitudes ±33.75°.
+Longitude increases fastest, starting at 0°, then latitude from south to
+north. The two ratios of opacity to Gaussian local means (σ of 0.21° and
+0.85°) contribute with exponents 0.7 and 0.45. The product is limited and
+renormalized by its 0.65° local mean. Decode each byte `b` to the
+dimensionless factor `2**((b - 128)/80)`. Larger footprints use mipmaps,
+and the factor tends to unity at the latitude boundary.
+
+These angular fluctuations modulate only the dust inside the local survey.
+The renderer looks them up at each dust sample's Galactic coordinates
+relative to Sol. They supply texture, never a luminous background. Planck
+integrates over all distances, so assigning its fine structure to the local
+3D dust is an approximation. Unrelated foreground and background features
+can overlap. Disable **Fine dust detail** for the 3D reconstruction alone.
 
 ## Reproduction
 
-The pinned upstream FITS has MD5 `10c823a5fcf81b47b6e15530bcdf54dc`.
-Using Python with NumPy, Astropy and astropy-healpix, run from the repository
-root after downloading the FITS file.
+The pinned Edenhofer FITS has MD5 `10c823a5fcf81b47b6e15530bcdf54dc`.
+Use Python 3.11 or later with NumPy, Astropy, astropy-healpix and SciPy.
+Run from the repository root after downloading the two source FITS files.
 
 ```sh
 python scripts/data/prepare_local_dust.py /path/to/mean_and_std_healpix.fits
-python scripts/data/prepare_local_dust.py --clouds /path/to/mean_and_std_healpix.fits
+python scripts/data/prepare_local_dust.py --plane /path/to/mean_and_std_healpix.fits
+python scripts/data/prepare_dust_detail.py /path/to/COM_CompMap_Dust-GNILC-Model-Opacity_2048_R2.01.fits
 ```
 
 The script checks the rebinned column for every direction, reports
 quantization errors and prints representative sightline integrals. NumPy
-2.3.1, Astropy 8.0.3 and astropy-healpix 2.0.1 produced these SHA-256 hashes.
+2.3.1, Astropy 8.0.3, astropy-healpix 2.0.1 and SciPy 1.16.0 produced these
+SHA-256 hashes. Use the unpacked plane hash for cross-platform comparisons
+because compression libraries can produce different byte streams.
 
 | File | SHA-256 |
 | --- | --- |
 | `local-dust-edenhofer.bin` | `81bfa27d5a9a87f2c947f23c5373a0b51d324b51dd88666cf0a947e7f0ca3204` |
-| `local-dust-clouds.bin` | `79176180657da0961d7c8927c47c5b48d8684cb5564e0fc74788c7ef2cb81ad4` |
+| `local-dust-plane.bin` | `d7acf7402d151954644029ab7acf5dee130a5242f92a232b7473c78d508647a7` |
+| Unpacked plane | `6c5ac0b457ed044a56efa3c60eb5a0c4099d0ecdd6d47b81e206ee14fb411074` |
+| `planck-structure.bin` | `a4f283f2be4ca37e1cdd95f9621ea926d5862953eb87cf5ebe51cca82327c79a` |
 
-All 32,768 resampled directions conserve the native column within floating
+All 32,768 resampled all-sky directions conserve the native column within floating
 point precision before encoding. For directions with optical depth above
 0.05, the R8 encoding changes the column by 0.24% at the median and 1.06%
 at the 99th percentile. The peak density is 188.05 per kpc. The following

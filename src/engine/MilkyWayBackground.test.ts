@@ -31,9 +31,12 @@ describe('procedural radiance pass', () => {
     dust.uniforms.uSurveyReady.value = true;
     draw(); draw();
     expect(renderer.render).toHaveBeenCalledTimes(2);
-    dust.uniforms.uCloudsReady.value = true;
+    dust.uniforms.uPlaneReady.value = true;
     draw(); draw();
     expect(renderer.render).toHaveBeenCalledTimes(3);
+    dust.uniforms.uStructureReady.value = true;
+    draw(); draw();
+    expect(renderer.render).toHaveBeenCalledTimes(4);
     sky.dispose(); target.dispose(); dust.dispose();
   });
   it('reintegrates an unchanged view after WebGL context restoration', () => {

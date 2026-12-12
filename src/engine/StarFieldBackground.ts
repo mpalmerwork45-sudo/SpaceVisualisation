@@ -55,7 +55,8 @@ const STAR_VERTEX_SHADER = /* glsl */ `
       vec3 origin = uObserver / ${LY_PER_KPC};
       float end = distanceToStar / ${LY_PER_KPC};
       float offSunWeight = smoothstep(0.0001,0.001,length(origin));
-      tau = offSunWeight < 1.0 ? solarDustColumn(dustUV(ray),end) : 0.0;
+      vec2 uv = dustUV(ray);
+      tau = offSunWeight < 1.0 ? solarDustColumn(uv,end) * dustStructure(uv, 0.0) : 0.0;
       if (offSunWeight > 0.0) {
         vec4 chord = surveyChord(origin,ray,end);
         tau = mix(tau, offSunDust(origin,ray,chord,0.0,end).x, offSunWeight);
