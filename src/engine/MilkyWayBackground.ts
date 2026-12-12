@@ -30,7 +30,8 @@ export class MilkyWayBackground {
   private stableSeconds = 0;
   private drawingSize = new THREE.Vector2();
   private inverseFrame = new THREE.Quaternion();
-  private lastView = new THREE.Matrix4();
+  private viewRotation = new THREE.Matrix3();
+  private lastRotation = new THREE.Matrix3();
   private lastProjection = new THREE.Matrix4();
   private lastObserver = new THREE.Vector3(Infinity, Infinity, Infinity);
   private dirty = true;
@@ -153,13 +154,17 @@ export class MilkyWayBackground {
     }
     const observer = this.integrationMaterial.uniforms.uObserver.value as THREE.Vector3;
     observer.copy(camera.position).applyQuaternion(this.inverseFrame).divideScalar(LY_PER_KPC);
-    if (viewMode !== 'linear') observer.set(0, 0, 0);
+    // The local integral already uses Sol's sightlines inside 0.1 pc.
+    // Ignore only Solar System displacements (< 206 AU) so following a
+    // planet through time can finish the high-resolution sky.
+    if (viewMode !== 'linear' || observer.lengthSq() < 1e-12) observer.set(0, 0, 0);
     camera.updateMatrixWorld();
+    this.viewRotation.setFromMatrix4(camera.matrixWorld);
     const ready = this.integrationMaterial.uniforms.uSurveyReady.value as boolean;
     const planeReady = this.integrationMaterial.uniforms.uPlaneReady.value as boolean;
     const structureReady = this.integrationMaterial.uniforms.uStructureReady.value as boolean;
     const unchanged = !this.dirty && this.surveyReady === ready && this.planeReady === planeReady &&
-      this.structureReady === structureReady && this.lastView.equals(camera.matrixWorld) &&
+      this.structureReady === structureReady && this.lastRotation.equals(this.viewRotation) &&
       this.lastProjection.equals(camera.projectionMatrix) && this.lastObserver.equals(observer);
     if (unchanged) {
       if (this.refinedRows === fullHeight || elapsedSeconds <= 0) return;
@@ -176,7 +181,6 @@ export class MilkyWayBackground {
       return;
     }
 
-    this.integrationMesh.position.copy(camera.position);
     this.integrate(renderer, camera, this.radiance);
     this.proceduralMaterial.uniforms.uRadiance.value = this.radiance.texture;
     this.refinedRows = 0;
@@ -184,13 +188,14 @@ export class MilkyWayBackground {
     this.surveyReady = ready;
     this.planeReady = planeReady;
     this.structureReady = structureReady;
-    this.lastView.copy(camera.matrixWorld);
+    this.lastRotation.copy(this.viewRotation);
     this.lastProjection.copy(camera.projectionMatrix);
     this.lastObserver.copy(observer);
     this.dirty = false;
   }
 
   private integrate(renderer: THREE.WebGLRenderer, camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
+    this.integrationMesh.position.copy(camera.position);
     const previousTarget = renderer.getRenderTarget();
     const previousAutoClear = renderer.autoClear;
     try {

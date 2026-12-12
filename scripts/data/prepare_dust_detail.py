@@ -4,6 +4,7 @@ Only relative contrast is transferred. The measurements integrate all
 distances, and do not provide optical extinction or distances to clouds.
 """
 import argparse
+import gzip
 import hashlib
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from scipy.ndimage import gaussian_filter
 from prepare_sky_references import PLANCK
 
 TARGET = Path(__file__).resolve().parents[2] / "public/data/planck-structure.bin"
-WIDTH, HEIGHT = 4096, 768
+WIDTH, HEIGHT = 8192, 1536
 STEP = 360 / WIDTH
 CHECKSUM = "a236478b0ec459df485cecc618e3f77e02b4c251dd21c31d61d3fa1835da36b1"
 
@@ -62,7 +63,10 @@ def detail(band):
     print("Mean, 99th percentile relative error", decoded.mean(), np.quantile(error, .99))
     if not (0.98 < decoded.mean() < 1.02 and np.quantile(error, .99) < 0.005):
         raise ValueError("Unbalanced or imprecise dust detail")
-    return codes.tobytes()
+    print("Unpacked SHA-256", hashlib.sha256(codes.tobytes()).hexdigest())
+    # Match the differential row format used by the 3D plane.
+    codes[1:] -= codes[:-1]
+    return gzip.compress(codes.tobytes(), compresslevel=6, mtime=0)
 
 
 if __name__ == "__main__":

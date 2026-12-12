@@ -78,6 +78,22 @@ describe('procedural radiance pass', () => {
     expect(disposed).toHaveBeenCalledOnce();
   });
 
+  it('finishes refinement while tracking a planet but updates on physical interstellar travel', () => {
+    const { sky, camera, renderer, target, draw } = harness();
+    for (let i = 0; i < 16; ++i) {
+      camera.position.set(Math.cos(i) * 0.0005, 0, Math.sin(i) * 0.0005);
+      draw('linear', 0.08);
+    }
+    expect(renderer.render).toHaveBeenCalledTimes(9); // preview + 8 strips
+    camera.position.set(0.02, 0, 0);
+    draw();
+    draw('logarithmic');
+    camera.position.set(40, 0, 0);
+    draw('logarithmic');
+    expect(renderer.render).toHaveBeenCalledTimes(11);
+    sky.dispose(); target.dispose();
+  });
+
   it('reintegrates an unchanged view after WebGL context restoration', () => {
     const { sky, renderer, target, draw } = harness();
     draw(); draw();

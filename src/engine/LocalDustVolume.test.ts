@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { DUST_GRID, DUST_PLANE, coveredRadialDistance, prepareLocalDust, unpackPlane } from './LocalDustGrid';
+import { DUST_GRID, DUST_PLANE, DUST_STRUCTURE, coveredRadialDistance, prepareLocalDust, structureSize, unpackPlane, unpackStructure } from './LocalDustGrid';
 import { LocalDustVolume } from './LocalDustVolume';
 
 describe('measured Galactic extinction', () => {
@@ -46,6 +46,28 @@ describe('measured Galactic extinction', () => {
     await expect(unpackPlane(await new Response(truncated).arrayBuffer())).rejects.toThrow(/length/);
   });
 
+  it('reconstructs fine angular structure at the largest supported width without shifting longitude', async () => {
+    const width = DUST_STRUCTURE.longitude;
+    const rows = new Uint8Array(width * DUST_STRUCTURE.latitude);
+    rows.fill(128, 0, width);
+    rows[0] = 144;
+    rows[width - 1] = 112;
+    rows[width] = 240; // wrap to 128
+    rows[2 * width - 1] = 16;
+    const packed = await new Response(new Blob([rows]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    for (const [limit, scale] of [[16384, 1], [8192, 1], [4096, 2], [2048, 4]]) {
+      const size = structureSize(limit);
+      expect(size.width).toBe(width / scale);
+      expect(size.height).toBe(DUST_STRUCTURE.latitude / scale);
+      const data = await unpackStructure(packed, limit);
+      expect(data.length).toBe(size.width * size.height);
+      expect(data[0]).toBe(128 + 16 / scale ** 2);
+      expect(data[size.width - 1]).toBe(128 - 16 / scale ** 2);
+      expect(data[size.width]).toBe(128);
+      expect(data.at(-1)).toBe(128);
+    }
+  });
+
   it('rejects mismatched survey sizes before expanding them', () => {
     const empty = new Uint8Array();
     expect(() => prepareLocalDust(empty)).toThrow(/length/);
@@ -55,17 +77,18 @@ describe('measured Galactic extinction', () => {
   it.each(['plane', 'structure'])('retains loaded surveys if %s fails and only retries the missing layer', async failed => {
     class MockWorker {
       onmessage?: (event: { data: ArrayBuffer }) => void;
-      postMessage() { this.onmessage?.({ data: new ArrayBuffer(4) }); }
+      postMessage({ layer }: { layer: string }) {
+        this.onmessage?.({ data: new Uint8Array(4).fill(layer === 'structure' ? 128 : 0).buffer });
+      }
       terminate() {}
     }
     vi.stubGlobal('Worker', MockWorker);
     const dust = new LocalDustVolume(failed === 'structure' ? 2048 : 4096);
-    const detail = new Uint8Array(4096 * 768).fill(128);
     let fail = true;
     const fetch = vi.spyOn(globalThis,'fetch').mockImplementation(async url => {
       const name = String(url);
       if (fail && name.includes(failed)) return new Response(null, {status:503});
-      return new Response(name.includes('planck') ? detail : new Uint8Array(4));
+      return new Response(new Uint8Array(4));
     });
     const warn = vi.spyOn(console,'warn').mockImplementation(() => {});
     try {

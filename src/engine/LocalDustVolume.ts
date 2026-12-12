@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  DUST_GRID, DUST_INNER_END, DUST_LOG_RANGE, DUST_OUTER_START, DUST_PLANE
+  DUST_GRID, DUST_INNER_END, DUST_LOG_RANGE, DUST_OUTER_START, DUST_PLANE, DUST_STRUCTURE, DustLayer, structureSize
 } from './LocalDustGrid';
 
 export function localDustUniforms() {
@@ -37,13 +37,13 @@ export class LocalDustVolume {
   private async loadSurveys() {
     try {
       if (!this.uniforms.uSurveyReady.value) {
-        await this.loadTexture(false);
+        await this.loadTexture('allSky');
       }
       // Either refinement can work with the all-sky atlas on its own.
       // Wait for both, including on failure, so retries never duplicate a download.
       const results = await Promise.allSettled([
-        this.uniforms.uPlaneReady.value || this.loadTexture(true),
-        this.uniforms.uDustStructure.value || this.loadStructure()
+        this.uniforms.uPlaneReady.value || this.loadTexture('plane'),
+        this.uniforms.uDustStructure.value || this.loadTexture('structure')
       ]);
       for (const result of results) if (result.status === 'rejected') throw result.reason;
     } catch (error) {
@@ -52,38 +52,12 @@ export class LocalDustVolume {
     return this.uniforms.uSurveyReady.value;
   }
 
-  private async loadStructure() {
-    const signal = this.abort.signal;
-    const response = await fetch(import.meta.env.BASE_URL + 'data/planck-structure.bin', { signal });
-    if (!response.ok) throw new Error(`Planck data request failed (${response.status})`);
-    let pixels = new Uint8Array(await response.arrayBuffer());
-    signal.throwIfAborted();
-    if (pixels.length !== 4096 * 768) throw new Error('Unexpected Planck data length');
-    // The WebGL 2 minimum texture width is 2048. Downsample in place on
-    // those devices. A neutral pair stays neutral in the log encoding.
-    let width = 4096, height = 768;
-    if (this.maxTextureSize < width) {
-      for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
-        const i = y * width + x;
-        pixels[(y * width / 2 + x) / 2] = Math.round((pixels[i] + pixels[i+1] + pixels[i+width] + pixels[i+width+1]) / 4);
-      }
-      width /= 2;
-      height /= 2;
-      pixels = pixels.slice(0, width * height);
-    }
-    const texture = new THREE.DataTexture(pixels, width, height, THREE.RedFormat, THREE.UnsignedByteType);
-    texture.name = 'Planck GNILC relative dust structure';
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.magFilter = THREE.LinearFilter;
-    texture.minFilter = THREE.LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;
-    texture.needsUpdate = true;
-    this.uniforms.uDustStructure.value = texture;
-    this.uniforms.uStructureReady.value = this.useDetail;
-  }
-
-  private async loadTexture(plane: boolean) {
-    const file = plane ? 'local-dust-plane.bin' : 'local-dust-edenhofer.bin';
+  private async loadTexture(layer: DustLayer) {
+    const file = {
+      allSky: 'local-dust-edenhofer.bin',
+      plane: 'local-dust-plane.bin',
+      structure: 'planck-structure.bin'
+    }[layer];
     const url = import.meta.env.BASE_URL + 'data/' + file;
     const signal = this.abort.signal;
     signal.throwIfAborted();
@@ -94,20 +68,34 @@ export class LocalDustVolume {
     const worker = new Worker(new URL('./localDust.worker.ts', import.meta.url), { type: 'module' });
     let rejectAborted: () => void = () => {};
     try {
-      const grid = await new Promise<Uint16Array>((resolve, reject) => {
+      const grid = await new Promise<ArrayBuffer>((resolve, reject) => {
         rejectAborted = () => reject(new Error('Dust map load cancelled'));
         signal.addEventListener('abort', rejectAborted, { once: true });
         worker.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
           if (typeof data === 'string') reject(new Error(data));
-          else resolve(new Uint16Array(data));
+          else resolve(data);
         };
         worker.onerror = event => reject(new Error(event.message));
-        worker.postMessage({ packed, plane }, [packed]);
+        worker.postMessage({ packed, layer, maxTextureSize: this.maxTextureSize }, [packed]);
       });
       signal.throwIfAborted();
+      if (layer === 'structure') {
+        const { width, height } = structureSize(this.maxTextureSize);
+        const texture = new THREE.DataTexture(new Uint8Array(grid), width, height, THREE.RedFormat);
+        texture.name = 'Planck GNILC relative dust structure';
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.magFilter = THREE.LinearFilter;
+        texture.minFilter = THREE.LinearMipmapLinearFilter;
+        texture.generateMipmaps = true;
+        texture.needsUpdate = true;
+        this.uniforms.uDustStructure.value = texture;
+        this.uniforms.uStructureReady.value = this.useDetail;
+        return;
+      }
+      const plane = layer === 'plane';
       // 2D array layers work on WebGL 2 devices with a 256-texel 3D limit.
       const { longitude, latitude } = plane ? DUST_PLANE : DUST_GRID;
-      const texture = new THREE.DataArrayTexture(grid, longitude, latitude, DUST_GRID.radius);
+      const texture = new THREE.DataArrayTexture(new Uint16Array(grid), longitude, latitude, DUST_GRID.radius);
       texture.name = plane ? 'Edenhofer Galactic plane' : 'Edenhofer all sky';
       texture.format = THREE.RGFormat;
       texture.type = THREE.HalfFloatType;
@@ -166,7 +154,7 @@ export const LOCAL_DUST_GLSL = /* glsl */ `
   // information. Sample it at the heliocentric coordinates of the dust,
   // never at the observer's screen coordinates. Fade at the survey cut.
   float dustStructure(vec2 uv, float angularWidth) {
-    float v = (uv.y - 0.5) * (2048.0 / 768.0);
+    float v = (uv.y - 0.5) * ${DUST_STRUCTURE.longitude / (2 * DUST_STRUCTURE.latitude)};
     if (!uStructureReady || abs(v) >= 0.5) return 1.0;
     float footprint = angularWidth * float(textureSize(uDustStructure, 0).x) / 6.28318530718;
     float lod = log2(max(1.0,footprint));

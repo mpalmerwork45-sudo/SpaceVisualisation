@@ -1,9 +1,13 @@
-import { prepareLocalDust, unpackPlane } from './LocalDustGrid';
+import { DustLayer, prepareLocalDust, unpackPlane, unpackStructure } from './LocalDustGrid';
 
-self.onmessage = async ({ data }: MessageEvent<{ packed: ArrayBuffer; plane: boolean }>) => {
+type Request = { packed: ArrayBuffer; layer: DustLayer; maxTextureSize: number };
+
+self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
-    const source = data.plane ? await unpackPlane(data.packed) : new Uint8Array(data.packed);
-    const grid = prepareLocalDust(source, data.plane);
+    const { layer, packed, maxTextureSize } = data;
+    const grid = layer === 'structure' ? await unpackStructure(packed, maxTextureSize)
+      : layer === 'plane' ? prepareLocalDust(await unpackPlane(packed), true)
+      : prepareLocalDust(new Uint8Array(packed));
     self.postMessage(grid.buffer, { transfer: [grid.buffer] });
   } catch (error) {
     self.postMessage(String(error));

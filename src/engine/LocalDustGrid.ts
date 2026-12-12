@@ -7,6 +7,8 @@ export const DUST_GRID = {
 } as const;
 // Both atlases wrap fully around Sol, with the same 64 radial boundaries.
 export const DUST_PLANE = { longitude: 1536, latitude: 128, halfSpanDeg: 15 } as const;
+export const DUST_STRUCTURE = { longitude: 8192, latitude: 1536 } as const;
+export type DustLayer = 'allSky' | 'plane' | 'structure';
 export const DUST_LOG_RANGE = Math.log(DUST_GRID.farKpc / DUST_GRID.nearKpc);
 const taperWidthBins = 2;
 export const DUST_INNER_END = DUST_GRID.nearKpc * Math.exp(taperWidthBins * DUST_LOG_RANGE / DUST_GRID.radius);
@@ -23,18 +25,45 @@ export function coveredRadialDistance(r: number) {
 
 const decoded = Float64Array.from({ length: 256 }, (_, i) => 0.125 * (2 ** (12 * i / 255) - 1));
 
-/** The plane asset is gzip compressed. Each row encodes byte differences
- * against the preceding latitude, with an independent first row per shell. */
-export async function unpackPlane(packed: ArrayBuffer) {
+/** Both refinements use gzip-compressed byte differences against the
+ * preceding latitude, with an independent first row per shell. */
+async function unpackRows(packed: ArrayBuffer, width: number, height: number, depth: number) {
   const decoded = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'));
   const rows = new Uint8Array(await new Response(decoded).arrayBuffer());
-  const { longitude: width, latitude: height } = DUST_PLANE;
   const area = width * height;
-  if (rows.length !== area * DUST_GRID.radius) throw new Error('Unexpected dust plane data length');
+  if (rows.length !== area * depth) throw new Error('Unexpected dust data length');
   for (let start = 0; start < rows.length; start += area) {
     for (let i = start + width; i < start + area; i++) rows[i] += rows[i - width];
   }
   return rows;
+}
+
+export function unpackPlane(packed: ArrayBuffer) {
+  return unpackRows(packed, DUST_PLANE.longitude, DUST_PLANE.latitude, DUST_GRID.radius);
+}
+
+// WebGL 2 guarantees 2048. Keep the angular coverage on smaller devices.
+export function structureSize(maxTextureSize: number) {
+  let width: number = DUST_STRUCTURE.longitude;
+  while (width > Math.max(maxTextureSize, 2048)) width /= 2;
+  return { width, height: DUST_STRUCTURE.latitude * width / DUST_STRUCTURE.longitude };
+}
+
+export async function unpackStructure(packed: ArrayBuffer, maxTextureSize: number) {
+  const { width } = structureSize(maxTextureSize);
+  let w: number = DUST_STRUCTURE.longitude, h: number = DUST_STRUCTURE.latitude;
+  const pixels = await unpackRows(packed, w, h, 1);
+  // Average adjacent log factors in place. A neutral block stays neutral.
+  while (w > width) {
+    let out = 0;
+    for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+      const i = y * w + x;
+      pixels[out++] = Math.round((pixels[i] + pixels[i+1] + pixels[i+w] + pixels[i+w+1]) / 4);
+    }
+    w /= 2;
+    h /= 2;
+  }
+  return w === DUST_STRUCTURE.longitude ? pixels : pixels.slice(0, w * h);
 }
 
 /** RG16F stores the measured density per kpc and cumulative optical depth at

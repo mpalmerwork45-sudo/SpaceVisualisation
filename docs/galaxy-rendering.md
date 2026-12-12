@@ -92,7 +92,10 @@ Movement discards unfinished strips. The final presentation applies exposure
 and tone mapping once. Enhanced Exposure also lifts faint outer arms. The renderer caches the integration for a given camera pose,
 projection, physical observer position, coordinate frame, drawing-buffer size
 and set of loaded surveys. Presentation reuses the same integration at
-different exposures. Photo mode skips the integration.
+different exposures. Within 206 AU of Sol the diffuse sky uses the same
+origin, so tracking an orbiting planet can finish the refinement pass.
+Finite-distance stars keep their individual parallax. Photo mode skips
+the integration.
 For steep views from above/below the disc, 64 of the 96 samples concentrate
 within 1.5 kpc of the midplane to resolve its thin absorbing layer.
 
@@ -110,7 +113,8 @@ densities into a two-channel texture that also stores the integrated column
 to the far edge of each shell.
 
 **Explore & settings → Dust & galaxy data → Fine dust detail** adds small
-angular fluctuations derived from Planck 353 GHz dust opacity. This
+angular fluctuations derived from Planck 353 GHz dust opacity. The worker
+unpacks an 8,192 × 1,536 texture and reduces it on smaller GPUs. This
 optional refinement changes local contrast within the 3D survey. Planck's
 map integrates along the full line of sight. Assigning this texture to the
 nearby dust is a visual approximation and can associate a distant feature

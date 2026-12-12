@@ -85,7 +85,12 @@ by ESA Member States, NASA and Canada.
 [Source FITS](https://irsa.ipac.caltech.edu/data/Planck/release_2/all-sky-maps/maps/component-maps/foregrounds/COM_CompMap_Dust-GNILC-Model-Opacity_2048_R2.01.fits)
 
 The conversion samples `TAU353` at nine equal-solid-angle points per
-cell in a 4,096 × 768 grid spanning all longitudes and latitudes ±33.75°.
+cell in an 8,192 × 1,536 grid spanning all longitudes and latitudes ±33.75°.
+The sampling interval is about 2.64 arcminutes. The effective resolution
+varies with the source map. The file stores one layer of the same
+gzip-compressed latitude differences as the 3D plane. Devices with
+smaller texture limits average 2 × 2 blocks of log factors in a worker,
+repeating if needed for a 2,048-pixel limit.
 Longitude increases fastest, starting at 0°, then latitude from south to
 north. The two ratios of opacity to Gaussian local means (σ of 0.21° and
 0.85°) contribute with exponents 0.7 and 0.45. The product is limited and
@@ -115,7 +120,7 @@ python scripts/data/prepare_dust_detail.py /path/to/COM_CompMap_Dust-GNILC-Model
 The script checks the rebinned column for every direction, reports
 quantization errors and prints representative sightline integrals. NumPy
 2.3.1, Astropy 8.0.3, astropy-healpix 2.0.1 and SciPy 1.16.0 produced these
-SHA-256 hashes. Use the unpacked plane hash for cross-platform comparisons
+SHA-256 hashes. Use the unpacked hashes for cross-platform comparisons
 because compression libraries can produce different byte streams.
 
 | File | SHA-256 |
@@ -123,7 +128,8 @@ because compression libraries can produce different byte streams.
 | `local-dust-edenhofer.bin` | `81bfa27d5a9a87f2c947f23c5373a0b51d324b51dd88666cf0a947e7f0ca3204` |
 | `local-dust-plane.bin` | `d7acf7402d151954644029ab7acf5dee130a5242f92a232b7473c78d508647a7` |
 | Unpacked plane | `6c5ac0b457ed044a56efa3c60eb5a0c4099d0ecdd6d47b81e206ee14fb411074` |
-| `planck-structure.bin` | `a4f283f2be4ca37e1cdd95f9621ea926d5862953eb87cf5ebe51cca82327c79a` |
+| `planck-structure.bin` | `b8b1d1dc3126544455e83a889e279944051d96c2b13b48df7f37739b89e9ac48` |
+| Unpacked Planck | `537e18f77d28be8980288c3b6737f61a399706c91b8de0399a88ecb9cd7d0a14` |
 
 All 32,768 resampled all-sky directions conserve the native column within floating
 point precision before encoding. For directions with optical depth above
